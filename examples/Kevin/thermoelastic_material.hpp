@@ -20,6 +20,60 @@
 
 namespace smith::examples::kevin {
 
+namespace detail {
+
+/**
+ * @brief Evaluate the first Piola stress for the thermotropic LCE model.
+ *
+ * All constitutive parameters are independent template arguments so this implementation can be used both with
+ * constant material members and with differentiable finite-element parameter fields.
+ */
+template <typename GradientType, typename TemperatureType, typename YoungsModulusType, typename PoissonsRatioType,
+          typename MaximumOrderType, typename TransitionTemperatureType, typename TransitionWidthType,
+          typename CouplingType, typename ReferenceTemperatureType, typename ThermalExpansionType,
+          typename ThermalReferenceTemperatureType, int dim>
+SMITH_HOST_DEVICE auto lceFirstPiolaStress(
+    const tensor<GradientType, dim, dim>& grad_u, const TemperatureType& temperature,
+    const YoungsModulusType& youngs_modulus, const PoissonsRatioType& poissons_ratio,
+    const MaximumOrderType& maximum_order_parameter, const TransitionTemperatureType& transition_temperature,
+    const TransitionWidthType& transition_width, const CouplingType& coupling,
+    const ReferenceTemperatureType& high_temperature_reference, const ThermalExpansionType& thermal_expansion,
+    const ThermalReferenceTemperatureType& thermal_reference_temperature, const tensor<double, dim>& director)
+{
+  using std::exp;
+  using std::pow;
+
+  const auto order_parameter =
+      maximum_order_parameter / (1.0 + exp(2.0 * (temperature - transition_temperature) / transition_width));
+  const auto reference_order_parameter =
+      maximum_order_parameter /
+      (1.0 + exp(2.0 * (high_temperature_reference - transition_temperature) / transition_width));
+  const auto anisotropy_ratio = (1.0 + 2.0 * coupling * order_parameter) / (1.0 - coupling * order_parameter);
+  const auto reference_anisotropy_ratio =
+      (1.0 + 2.0 * coupling * reference_order_parameter) / (1.0 - coupling * reference_order_parameter);
+  const auto spontaneous_stretch = pow(anisotropy_ratio / reference_anisotropy_ratio, 1.0 / 3.0);
+
+  constexpr auto I = Identity<dim>();
+  const auto director_tensor = outer(director, director);
+  const auto spontaneous_deformation =
+      spontaneous_stretch * director_tensor + pow(spontaneous_stretch, -0.5) * (I - director_tensor);
+  const auto inverse_spontaneous_deformation = inv(spontaneous_deformation);
+
+  const auto bulk_modulus = youngs_modulus / (3.0 * (1.0 - 2.0 * poissons_ratio));
+  const auto shear_modulus = youngs_modulus / (2.0 * (1.0 + poissons_ratio));
+  const auto deformation_gradient = grad_u + I;
+  const auto elastic_deformation_gradient = dot(deformation_gradient, inverse_spontaneous_deformation);
+  const auto elastic_strain = 0.5 * (dot(transpose(elastic_deformation_gradient), elastic_deformation_gradient) - I);
+  const auto second_piola_stress = 2.0 * shear_modulus * dev(elastic_strain) +
+                                   bulk_modulus *
+                                       (tr(elastic_strain) - static_cast<double>(dim) * thermal_expansion *
+                                                                 (temperature - thermal_reference_temperature)) *
+                                       I;
+  return dot(dot(elastic_deformation_gradient, second_piola_stress), transpose(inverse_spontaneous_deformation));
+}
+
+}  // namespace detail
+
 /**
  * @brief Green-Saint Venant thermoelastic material with Fourier heat conduction.
  *
@@ -70,55 +124,45 @@ struct ThermomechanicalLCE {
   tensor<double, dim> normal = make_tensor<dim>([](int i) { return i == 0 ? 1.0 : 0.0; });  ///< LCE director.
 
  private:
-  template <typename T>
-  auto orderParameter(const T temperature) const
-  {
-    using std::exp;
-    return Smax / (1.0 + exp(2.0 * (temperature - Tni) / DT));
-  }
-
-  template <typename T>
-  auto anisotropyRatio(const T temperature) const
-  {
-    const auto op = orderParameter(temperature);
-    return (1.0 + 2.0 * alpha * op) / (1.0 - alpha * op);
-  }
-
-  template <typename T>
-  auto spontaneousStretch(const T temperature) const
-  {
-    using std::pow;
-    return pow(anisotropyRatio(temperature) / anisotropyRatio(T0), 1.0 / 3.0);
-  }
-
-  template <typename T>
-  auto spontaneousStretchTensor(const T temperature, const tensor<double, dim>& n0) const
-  {
-    using std::pow;
-    const auto N = outer(n0, n0);
-    const auto eye_minus_N = Identity<dim>() - N;
-    const auto spontaneous_stretch = spontaneousStretch(temperature);
-    return spontaneous_stretch * N + pow(spontaneous_stretch, -0.5) * eye_minus_N;
-  }
-
   template <typename T, typename TemperatureType>
   auto firstPiolaStress(const tensor<T, dim, dim>& grad_u, const TemperatureType& temperature) const
   {
-    const double bulk_modulus = youngs_modulus / (3.0 * (1.0 - 2.0 * poissons_ratio));
-    const double shear_modulus = youngs_modulus / (2.0 * (1.0 + poissons_ratio));
-    static constexpr auto I = Identity<dim>();
-
-    const auto F = grad_u + I;
-    const auto Fs = spontaneousStretchTensor(temperature, normal);
-    const auto Fsinv = inv(Fs);
-    const auto Fe = dot(F, Fsinv);
-    const auto strain = 0.5 * (dot(transpose(Fe), Fe) - I);
-    const auto second_piola =
-        2.0 * shear_modulus * dev(strain) +
-        bulk_modulus *
-            (tr(strain) - static_cast<double>(dim) * thermal_expansion * (temperature - reference_temperature)) * I;
-    return dot(dot(Fe, second_piola), transpose(Fsinv));
+    return detail::lceFirstPiolaStress(grad_u, temperature, youngs_modulus, poissons_ratio, Smax, Tni, DT, alpha, T0,
+                                       thermal_expansion, reference_temperature, normal);
   }
+};
+
+/**
+ * @brief Thermotropic LCE whose seven constitutive parameters are supplied as differentiable fields.
+ *
+ * The arguments after the displacement gradient are, in order, temperature, Young's modulus, Poisson's ratio,
+ * maximum order parameter, transition temperature, transition width, order coupling, and high-temperature reference.
+ */
+template <int dim = 3>
+struct ParameterizedThermomechanicalLCE {
+  using State = Empty;  ///< This material has no history variables.
+
+  template <typename GradientType, typename TemperatureFieldType, typename YoungsModulusFieldType,
+            typename PoissonsRatioFieldType, typename MaximumOrderFieldType, typename TransitionTemperatureFieldType,
+            typename TransitionWidthFieldType, typename CouplingFieldType, typename ReferenceTemperatureFieldType>
+  SMITH_HOST_DEVICE auto operator()(State&, const tensor<GradientType, dim, dim>& grad_u,
+                                    const TemperatureFieldType& temperature_field,
+                                    const YoungsModulusFieldType& youngs_modulus_field,
+                                    const PoissonsRatioFieldType& poissons_ratio_field,
+                                    const MaximumOrderFieldType& maximum_order_field,
+                                    const TransitionTemperatureFieldType& transition_temperature_field,
+                                    const TransitionWidthFieldType& transition_width_field,
+                                    const CouplingFieldType& coupling_field,
+                                    const ReferenceTemperatureFieldType& reference_temperature_field) const
+  {
+    return detail::lceFirstPiolaStress(
+        grad_u, get<VALUE>(temperature_field), get<VALUE>(youngs_modulus_field), get<VALUE>(poissons_ratio_field),
+        get<VALUE>(maximum_order_field), get<VALUE>(transition_temperature_field), get<VALUE>(transition_width_field),
+        get<VALUE>(coupling_field), get<VALUE>(reference_temperature_field), 0.0, 0.0, director);
+  }
+
+  double density = 1.0;  ///< Reference mass density.
+  tensor<double, dim> director = make_tensor<dim>([](int i) { return i == 0 ? 1.0 : 0.0; });  ///< LCE director.
 };
 
 struct ThermoelasticMaterial {

@@ -29,8 +29,6 @@ add_subdirectory(solid_mechanics)
 # Add the thermo-mechanics examples
 add_subdirectory(thermo_mechanics)
 
-# Add Kevin's temperature-dependent mechanics examples
-add_subdirectory(Kevin)
 
 # Add the contact examples
 add_subdirectory(contact)
@@ -52,3 +50,6 @@ add_subdirectory(inertia_relief)
 
 # Add the obstacle design example
 add_subdirectory(obstacle_design)
+
+# Add material identifiability examples
+add_subdirectory(Kevin)
