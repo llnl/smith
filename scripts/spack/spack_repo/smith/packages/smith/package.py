@@ -55,7 +55,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
 
     version("main", branch="main")
     version("develop", branch="develop")
-    version("0.1.0", tag="v0.1.0", commit="cbe2e173eb1cbc36525ba454a386e4fe0b7e6440")
+    version("0.2.0", commit="37c51c38d144276cf00cbe6ac37de126746cb148")
+    version("0.1.0", commit="cbe2e173eb1cbc36525ba454a386e4fe0b7e6440")
 
     # -----------------------------------------------------------------------
     # Variants
@@ -448,9 +449,14 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
         elif uses_flux_srun_wrapper:
             # The Flux srun compatibility wrapper needs an explicit resource
             # size for each test. Without it, independent CTest jobs cannot run
-            # concurrently.
+            # concurrently. `--mpibind=off` sets cpu and gpu affinity to per-task
+            # in the wrapper, which we may or may not need.
+            _append_options = "--mpibind=off;--cpus-per-task=1"
+            if spec.satisfies("+cuda") or spec.satisfies("+rocm"):
+                _append_options += ";--gpus-per-task=1"
+            
             entries.append(cmake_cache_string("BLT_MPI_COMMAND_APPEND",
-                                              "--cpus-per-task=1"))
+                                              _append_options))
 
         return entries
 
