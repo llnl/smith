@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <cmath>
+
 #include "smith/smith_config.hpp"
 
 #include "smith/numerics/functional/quadrature_data.hpp"
@@ -31,14 +33,14 @@ namespace detail {
 template <typename GradientType, typename TemperatureType, typename YoungsModulusType, typename PoissonsRatioType,
           typename MaximumOrderType, typename TransitionTemperatureType, typename TransitionWidthType,
           typename CouplingType, typename ReferenceTemperatureType, typename ThermalExpansionType,
-          typename ThermalReferenceTemperatureType, int dim>
+          typename ThermalReferenceTemperatureType, typename DirectorType, int dim>
 SMITH_HOST_DEVICE auto lceFirstPiolaStress(
     const tensor<GradientType, dim, dim>& grad_u, const TemperatureType& temperature,
     const YoungsModulusType& youngs_modulus, const PoissonsRatioType& poissons_ratio,
     const MaximumOrderType& maximum_order_parameter, const TransitionTemperatureType& transition_temperature,
     const TransitionWidthType& transition_width, const CouplingType& coupling,
     const ReferenceTemperatureType& high_temperature_reference, const ThermalExpansionType& thermal_expansion,
-    const ThermalReferenceTemperatureType& thermal_reference_temperature, const tensor<double, dim>& director)
+    const ThermalReferenceTemperatureType& thermal_reference_temperature, const tensor<DirectorType, dim>& director)
 {
   using std::exp;
   using std::pow;
@@ -110,7 +112,7 @@ struct ThermomechanicalLCE {
 
   double density = 1.0;                ///< Reference mass density.
   double youngs_modulus = 100.0;       ///< Young's modulus.
-  double poissons_ratio = 0.25;        ///< Poisson's ratio.
+  double poissons_ratio = 0.45;        ///< Poisson's ratio.
   double heat_capacity = 10.0;         ///< Volumetric heat capacity.
   double thermal_expansion = 0.0e-3;   ///< Coefficient of thermal expansion.
   double reference_temperature = 0.0;  ///< Stress-free temperature.
@@ -130,6 +132,48 @@ struct ThermomechanicalLCE {
     return detail::lceFirstPiolaStress(grad_u, temperature, youngs_modulus, poissons_ratio, Smax, Tni, DT, alpha, T0,
                                        thermal_expansion, reference_temperature, normal);
   }
+};
+
+/**
+ * @brief Thermotropic LCE with an in-plane director prescribed by an angle field.
+ *
+ * The director is obtained by rotating the x axis about the z axis through the supplied angle.
+ */
+template <int dim = 3>
+struct RotatingDirectorThermomechanicalLCE {
+  static_assert(dim == 3, "The rotating-director material requires three spatial dimensions.");
+
+  using State = Empty;  ///< This material has no history variables.
+
+  /**
+   * @brief Evaluate stress using finite-element temperature and director-angle parameter fields.
+   */
+  template <typename GradUType, typename GradVType, typename TemperatureFieldType, typename DirectorAngleFieldType>
+  auto operator()(const TimeInfo&, State&, const GradUType& grad_u, const GradVType&,
+                  const TemperatureFieldType& temperature_field,
+                  const DirectorAngleFieldType& director_angle_field) const
+  {
+    using std::cos;
+    using std::sin;
+
+    const auto director_angle = get<VALUE>(director_angle_field);
+    const auto director = make_tensor<dim>([&](int i) {
+      return i == 0 ? cos(director_angle) : (i == 1 ? sin(director_angle) : 0.0 * director_angle);
+    });
+    return detail::lceFirstPiolaStress(grad_u, get<VALUE>(temperature_field), youngs_modulus, poissons_ratio, Smax,
+                                       Tni, DT, alpha, T0, thermal_expansion, reference_temperature, director);
+  }
+
+  double density = 1.0;                ///< Reference mass density.
+  double youngs_modulus = 100.0;       ///< Young's modulus.
+  double poissons_ratio = 0.25;        ///< Poisson's ratio.
+  double thermal_expansion = 0.0e-3;   ///< Coefficient of thermal expansion.
+  double reference_temperature = 0.0;  ///< Stress-free temperature.
+  double Smax = 0.6;                   ///< Maximum nematic order parameter.
+  double Tni = 350.0;                  ///< Nematic-isotropic transition temperature.
+  double DT = 10.0;                    ///< Transition width.
+  double alpha = 0.4;                  ///< Order-to-deformation coupling.
+  double T0 = 500.0;                   ///< High-temperature reference state.
 };
 
 /**

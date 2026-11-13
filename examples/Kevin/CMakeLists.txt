@@ -22,6 +22,18 @@ smith_add_executable(NAME       constrained_temperature_stress
                      OUTPUT_DIR ${EXAMPLE_OUTPUT_DIRECTORY}
                      DEPENDS_ON smith)
 
+smith_add_executable(NAME       lce_bilayer_buckling
+                     SOURCES    lce_bilayer_buckling.cpp
+                                thermoelastic_material.hpp
+                     OUTPUT_DIR ${EXAMPLE_OUTPUT_DIRECTORY}
+                     DEPENDS_ON smith)
+
+smith_add_executable(NAME       lce_rotating_director_buckling
+                     SOURCES    lce_rotating_director_buckling.cpp
+                                thermoelastic_material.hpp
+                     OUTPUT_DIR ${EXAMPLE_OUTPUT_DIRECTORY}
+                     DEPENDS_ON smith)
+
 smith_add_executable(NAME       lce_parameter_identifiability
                      SOURCES    LCEParameterIdentifiability.cpp
                                 thermoelastic_material.hpp
@@ -33,6 +45,8 @@ install(
         prescribed_temperature_mechanics.cpp
         dynamic_temperature_quasistatic_mechanics.cpp
         constrained_temperature_stress.cpp
+        lce_bilayer_buckling.cpp
+        lce_rotating_director_buckling.cpp
         LCEParameterIdentifiability.cpp
         thermoelastic_material.hpp
     DESTINATION
