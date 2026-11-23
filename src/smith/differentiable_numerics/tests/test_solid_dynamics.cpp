@@ -246,6 +246,11 @@ TEST(PrescribedFieldBoundaryConditions, MixedSolidDisplacementSources)
                                                      });
   EXPECT_LT(computeL2Error(*displacement.get(), exact_displacement), 1.0e-10);
 
+  // Verify sensitivities through both the vector-valued BC on the left and the component-only BC on the right.
+  auto objective = 0.5 * innerProduct(displacement, displacement);
+  gretl::set_as_objective(objective);
+  EXPECT_GT(checkGradWrt(objective, prescribed_displacement, 1.0e-4, 4, true), 0.9);
+
   StateManager::reset();
 }
 

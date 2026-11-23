@@ -8,6 +8,7 @@
 #include <cmath>
 #include <gtest/gtest.h>
 #include "smith/differentiable_numerics/thermal_system.hpp"
+#include "smith/differentiable_numerics/differentiable_test_utils.hpp"
 #include "smith/differentiable_numerics/nonlinear_block_solver.hpp"
 #include "smith/physics/mesh.hpp"
 #include "smith/physics/common.hpp"
@@ -200,6 +201,7 @@ TEST_F(ThermalStaticFixture, PrescribedTemperatureParameterField)
   auto thermal_system = buildThermalSystem<2, 1>(solver_options, linear_options, ThermalOptions{}, mesh,
                                                  FieldType<H1<1>>("prescribed_temperature"));
 
+  // Ignore the prescribed field in the material so its sensitivity reaches the objective only through the BCs.
   double k = 1.0;
   thermal_system->setMaterial([=](const TimeInfo& /*t_info*/, auto /*temperature*/, auto grad_temperature,
                                   auto /*prescribed_temperature*/) { return smith::tuple{0.0, -k * grad_temperature}; },
@@ -237,6 +239,10 @@ TEST_F(ThermalStaticFixture, PrescribedTemperatureParameterField)
   mfem::FunctionCoefficient exact_temperature([](const mfem::Vector& X) { return X[0]; });
 
   EXPECT_LT(computeL2Error(*temperature.get(), exact_temperature), 1.0e-10);
+
+  auto objective = 0.5 * innerProduct(temperature, temperature);
+  gretl::set_as_objective(objective);
+  EXPECT_GT(checkGradWrt(objective, prescribed_temperature, 1.0e-4, 4, true), 0.9);
 }
 
 TEST_F(ThermalStaticFixture, MultiplePrescribedBoundaryDomains)

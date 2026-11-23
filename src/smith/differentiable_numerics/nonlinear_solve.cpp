@@ -48,19 +48,22 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
     SLIC_ERROR_IF(num_rows_ != block_indices[r].size(), "All block index rows must have the same number of columns");
   }
 
-  // Locate the parameter supplying field-prescribed boundary values for each applicable row. Cache the optional
-  // per-row index for reconstructing the runtime fields in both the forward and reverse passes.
+  // Locate the parameter and true DOFs supplying field-prescribed boundary values for each applicable row. Cache
+  // them for reconstructing the runtime fields and transferring sensitivities in the forward and reverse passes.
   std::vector<std::optional<size_t>> prescribed_field_indices(num_rows_);
+  std::vector<mfem::Array<int>> prescribed_field_true_dofs(num_rows_);
   for (size_t row = 0; row < num_rows_; ++row) {
     if (!bc_managers[row]) continue;
     bool uses_prescribed_field = false;
     for (const auto& bc : bc_managers[row]->essentials()) {
       if (!bc.hasCoefficient()) {
         uses_prescribed_field = true;
-        break;
+        prescribed_field_true_dofs[row].Append(bc.getTrueDofList());
       }
     }
     if (!uses_prescribed_field) continue;
+    prescribed_field_true_dofs[row].Sort();
+    prescribed_field_true_dofs[row].Unique();
 
     const auto& prescribed_field_name = bc_managers[row]->prescribedFieldName();
     SLIC_ERROR_IF(!prescribed_field_name,
@@ -328,6 +331,19 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       }
     }
 
+    // Preserve the direct objective load on prescribed DOFs, then accumulate residual-mediated sensitivities into
+    // the same temporary dual during the weak-form VJPs below.
+    std::vector<FEDualPtr> primal_field_sensitivities(num_rows, nullptr);
+    for (size_t row_i = 0; row_i < num_rows; ++row_i) {
+      if (!prescribed_field_indices[row_i]) continue;
+      primal_field_sensitivities[row_i] = std::make_shared<FiniteElementDual>(
+          diagonal_fields[row_i]->space(), diagonal_fields[row_i]->name() + "_prescribed_bc_sensitivity");
+      *primal_field_sensitivities[row_i] = 0.0;
+      for (int dof : prescribed_field_true_dofs[row_i]) {
+        (*primal_field_sensitivities[row_i])[dof] = (*s_dual[row_i])[dof];
+      }
+    }
+
     // Apply BCs to the block system
     for (size_t row_i = 0; row_i < num_rows; ++row_i) {
       if (!bc_managers[row_i]) {
@@ -391,11 +407,12 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
     }
     SLIC_ERROR_IF(field_count != dual_index, "Number of sensitivities must equal to number of upstreams");
 
-    // No sensitivity needed for primal fields
+    // The solved fields do not depend on their initial guesses. Retain their VJPs only as temporary storage for
+    // transferring sensitivity through field-prescribed boundary values.
     for (size_t row_i = 0; row_i < num_rows; ++row_i) {
       for (size_t col_j = 0; col_j < num_rows; ++col_j) {
         if (block_indices[row_i][col_j] != invalid_block_index) {
-          field_sensitivities[row_i][block_indices[row_i][col_j]] = nullptr;
+          field_sensitivities[row_i][block_indices[row_i][col_j]] = primal_field_sensitivities[col_j];
         }
       }
     }
@@ -404,6 +421,15 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       residual_evals[row_i]->vjp(time_info, shape_disp_ptr.get(), getConstFieldPointers(input_fields[row_i]), {},
                                  adjoint_fields[row_i].get(), shape_disp_sensitivity.get(),
                                  getFieldPointers(field_sensitivities[row_i]), {});
+    }
+
+    for (size_t row_i = 0; row_i < num_rows; ++row_i) {
+      if (!prescribed_field_indices[row_i]) continue;
+      FEDualPtr prescribed_field_sensitivity =
+          field_sensitivities[row_i][num_state_inputs[row_i] + *prescribed_field_indices[row_i]];
+      for (int dof : prescribed_field_true_dofs[row_i]) {
+        (*prescribed_field_sensitivity)[dof] += (*primal_field_sensitivities[row_i])[dof];
+      }
     }
 
     SMITH_MARK_END("solve reverse");

@@ -110,8 +110,8 @@ class DirichletBoundaryConditions {
    * @brief Register the finite element field supplying prescribed boundary values
    *
    * The field must have the same finite element space as the constrained field and must be a parameter input to the
-   * differentiable solve. Boundary values copied from this field are treated as constant by the reverse pass; other
-   * uses of the field in weak forms retain their existing differentiation behavior.
+   * differentiable solve. During the reverse pass, sensitivity at field-prescribed boundary DOFs is accumulated into
+   * this parameter field in addition to any sensitivity from its use in the weak form.
    *
    * @param[in] prescribed_field Full-volume field containing the prescribed values
    */
