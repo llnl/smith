@@ -17,7 +17,6 @@ set(infrastructure_headers
     accelerator.hpp
     application_manager.hpp
     cli.hpp
-    debug_print.hpp
     format.hpp
     ${PROJECT_BINARY_DIR}/include/smith/infrastructure/git_sha.hpp
     input.hpp
@@ -57,7 +56,6 @@ smith_write_unified_header(
     NAME    infrastructure
     HEADERS ${infrastructure_headers}
     EXCLUDE accelerator.hpp
-            debug_print.hpp
     )
 
 target_include_directories(smith_infrastructure PUBLIC
