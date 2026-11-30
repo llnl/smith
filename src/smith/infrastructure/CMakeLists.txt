@@ -23,7 +23,6 @@ set(infrastructure_headers
     input.hpp
     logger.hpp
     memory.hpp
-    mpi_fstream.hpp
     output.hpp
     profiling.hpp
     )
@@ -35,7 +34,6 @@ set(infrastructure_sources
     cli.cpp
     input.cpp
     logger.cpp
-    mpi_fstream.cpp
     output.cpp
     profiling.cpp
     )
@@ -60,7 +58,6 @@ smith_write_unified_header(
     HEADERS ${infrastructure_headers}
     EXCLUDE accelerator.hpp
             debug_print.hpp
-            mpi_fstream.hpp
     )
 
 target_include_directories(smith_infrastructure PUBLIC
