@@ -109,7 +109,7 @@ if(NOT SMITH_FOUND)
 
   # Adiak
   if(SMITH_USE_ADIAK)
-    find_dependency(adiak REQUIRED PATHS "${ADIAK_DIR}" "${ADIAK_DIR}/lib/cmake/adiak")
+    find_dependency(adiak REQUIRED NO_DEFAULT_PATH PATHS "${ADIAK_DIR}" "${ADIAK_DIR}/lib/cmake/adiak")
   endif()
 
   # ARPACK
@@ -126,7 +126,7 @@ if(NOT SMITH_FOUND)
       find_package(rocprofiler-sdk CONFIG REQUIRED PATHS @ROCM_PATH@)
       find_package(rocprofiler-sdk-roctx CONFIG REQUIRED PATHS @ROCM_PATH@)
     endif()
-    find_dependency(caliper REQUIRED PATHS "${CALIPER_DIR}" "${CALIPER_DIR}/share/cmake/caliper")
+    find_dependency(caliper REQUIRED NO_DEFAULT_PATH PATHS "${CALIPER_DIR}" "${CALIPER_DIR}/share/cmake/caliper")
   endif()
 
   # See comment in SetupSmithThirdParty.cmake
@@ -139,23 +139,23 @@ if(NOT SMITH_FOUND)
   endif()
 
   # Camp
-  find_dependency(camp REQUIRED PATHS "${CAMP_DIR}")
+  find_dependency(camp REQUIRED NO_DEFAULT_PATH PATHS "${CAMP_DIR}")
 
   # Umpire
   if(SMITH_USE_UMPIRE)
-    find_dependency(umpire REQUIRED PATHS "${UMPIRE_DIR}")
+    find_dependency(umpire REQUIRED NO_DEFAULT_PATH PATHS "${UMPIRE_DIR}")
   endif()
 
   # RAJA
   if(SMITH_USE_RAJA)
-    find_dependency(raja REQUIRED PATHS "${RAJA_DIR}")
+    find_dependency(raja REQUIRED NO_DEFAULT_PATH PATHS "${RAJA_DIR}")
   endif()
 
   # MFEM
   if(SMITH_USE_MFEM AND NOT TARGET mfem)
     set(SMITH_MFEM_BUILT_WITH_CMAKE @MFEM_BUILT_WITH_CMAKE@)
     if(SMITH_MFEM_BUILT_WITH_CMAKE)
-      find_dependency(mfem REQUIRED PATHS "${MFEM_DIR}/lib/cmake/mfem" NAMES MFEM)
+      find_dependency(mfem REQUIRED NO_DEFAULT_PATH PATHS "${MFEM_DIR}/lib/cmake/mfem" NAMES MFEM)
       # MFEM include directories are added as the variable but not always added to the target itself
       target_include_directories(mfem SYSTEM INTERFACE "${MFEM_INCLUDE_DIRS}")
     else()
@@ -175,12 +175,12 @@ if(NOT SMITH_FOUND)
 
   # Enzyme
   if(SMITH_USE_ENZYME)
-    find_dependency(Enzyme REQUIRED REQUIRED NO_DEFAULT_PATH PATHS "${ENZYME_DIR}")
+    find_dependency(Enzyme REQUIRED NO_DEFAULT_PATH PATHS "${ENZYME_DIR}")
   endif()
 
   # Gretl
   if(SMITH_USE_GRETL)
-    find_dependency(gretl REQUIRED PATHS "${GRETL_DIR}/lib/cmake")
+    find_dependency(gretl REQUIRED NO_DEFAULT_PATH PATHS "${GRETL_DIR}/lib/cmake")
   endif()
 
   # Take openmp compiler options (likely set by either RAJA or Axom) and remove NVCC-specific flag prefix, -Xcompiler
@@ -200,7 +200,7 @@ if(NOT SMITH_FOUND)
   # Tribol (uses BLTSetupTargets.cmake)
   if(SMITH_USE_TRIBOL)
     if(NOT _tribol_included)
-      find_dependency(tribol REQUIRED PATHS "${TRIBOL_DIR}/lib/cmake")
+      find_dependency(tribol REQUIRED NO_DEFAULT_PATH PATHS "${TRIBOL_DIR}/lib/cmake")
     else()
       include(${SMITH_CMAKE_CONFIG_DIR}/tribol-targets.cmake)
     endif()

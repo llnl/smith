@@ -280,15 +280,15 @@ endmacro(smith_assert_find_succeeded)
 ##                    DIR_VARIABLE  <variable that holds the prefix>
 ##                    [PATH_SUFFIXES <suffix>...])
 ##
-## Finds a required package that provides a CMake config file. If DIR_VARIABLE
-## is set, it is searched first. The generic find_package(<NAME>) search paths
-## (e.g. <NAME>_ROOT, CMAKE_PREFIX_PATH, and system paths) are always searched.
+## Finds a package's CMake config file, searching only the directory held in
+## DIR_VARIABLE (NO_DEFAULT_PATH). Packages in the generic find_package search
+## paths (e.g. <NAME>_ROOT, CMAKE_PREFIX_PATH, and system paths) are never used,
+## since Smith is tightly coupled to the versions of its third-party libraries.
 ##
-## Sets <NAME in upper case>_FOUND. If the package was found without
-## DIR_VARIABLE, DIR_VARIABLE is set to the found install prefix so it is
-## recorded in the installed smith-config.cmake.
+## Sets <NAME in upper case>_FOUND on success.
 ##
-## Fails with a helpful message when the package could not be found.
+## Fails with a helpful message when DIR_VARIABLE is not set, is not a
+## directory, or does not contain the package.
 ##------------------------------------------------------------------------------
 macro(smith_find_package)
 
@@ -301,45 +301,49 @@ macro(smith_find_package)
     cmake_parse_arguments(_sfp
          "${options}" "${singleValueArgs}" "${multiValueArgs}" ${ARGN})
 
-    string(TOUPPER ${_sfp_NAME} _sfp_upper_name)
-
-    set(_sfp_find_args)
-    if(${_sfp_DIR_VARIABLE})
-        smith_assert_is_directory(DIR_VARIABLE ${_sfp_DIR_VARIABLE})
-        set(_sfp_dir_given TRUE)
-        set(_sfp_dir "${${_sfp_DIR_VARIABLE}}")
-        list(APPEND _sfp_find_args HINTS "${_sfp_dir}")
-    else()
-        set(_sfp_dir_given FALSE)
+    if(NOT ${_sfp_DIR_VARIABLE})
+        message(FATAL_ERROR "${_sfp_DIR_VARIABLE} is required.")
     endif()
+    smith_assert_is_directory(DIR_VARIABLE ${_sfp_DIR_VARIABLE})
+
+    # find_package caches the found config file directory in <NAME>_DIR and reuses it
+    # without searching. Clear it if it points outside of the given directory, e.g.
+    # when DIR_VARIABLE was changed in an existing build directory.
+    if(${_sfp_NAME}_DIR AND NOT "${_sfp_NAME}_DIR" STREQUAL "${_sfp_DIR_VARIABLE}")
+        get_filename_component(_sfp_given_dir "${${_sfp_DIR_VARIABLE}}" REALPATH)
+        get_filename_component(_sfp_cached_dir "${${_sfp_NAME}_DIR}" REALPATH)
+        string(FIND "${_sfp_cached_dir}/" "${_sfp_given_dir}/" _sfp_pos)
+        if(NOT _sfp_pos EQUAL 0)
+            message(STATUS "Ignoring cached ${_sfp_NAME}_DIR outside of ${_sfp_DIR_VARIABLE}: ${${_sfp_NAME}_DIR}")
+            unset(${_sfp_NAME}_DIR CACHE)
+            unset(${_sfp_NAME}_DIR)
+        endif()
+    endif()
+
+    set(_sfp_find_args CONFIG NO_DEFAULT_PATH PATHS "${${_sfp_DIR_VARIABLE}}")
     if(_sfp_PATH_SUFFIXES)
         list(APPEND _sfp_find_args PATH_SUFFIXES ${_sfp_PATH_SUFFIXES})
     endif()
 
     find_package(${_sfp_NAME} ${_sfp_find_args})
 
-    if(TARGET ${_sfp_TARGET})
-        if(NOT _sfp_dir_given)
-            # Record the install prefix of the found config file, e.g. <prefix>/lib/cmake/<name>
-            string(REGEX REPLACE "/(lib[^/]*|share)/cmake(/[^/]*)?/?$" ""
-                   _sfp_dir "${${_sfp_NAME}_DIR}")
-            set(${_sfp_DIR_VARIABLE} "${_sfp_dir}" CACHE PATH "" FORCE)
-        endif()
-        smith_assert_find_succeeded(PROJECT_NAME ${_sfp_PROJECT_NAME}
-                                    TARGET       ${_sfp_TARGET}
-                                    DIR_VARIABLE ${_sfp_DIR_VARIABLE})
-        message(STATUS "${_sfp_PROJECT_NAME} support is ON")
-        set(${_sfp_upper_name}_FOUND TRUE)
-    elseif(_sfp_dir_given)
-        message(FATAL_ERROR "${_sfp_PROJECT_NAME} failed to load from given ${_sfp_DIR_VARIABLE}: ${_sfp_dir}")
-    else()
-        message(FATAL_ERROR "Could not find ${_sfp_PROJECT_NAME}. Either set ${_sfp_DIR_VARIABLE} to its "
-                            "install prefix or add the install prefix to CMAKE_PREFIX_PATH.")
+    if(NOT TARGET ${_sfp_TARGET})
+        message(FATAL_ERROR "${_sfp_PROJECT_NAME} was not found in the given ${_sfp_DIR_VARIABLE}: "
+                            "${${_sfp_DIR_VARIABLE}}\n"
+                            "Only the given directory is searched. Installs in system paths or "
+                            "CMAKE_PREFIX_PATH are not used.")
     endif()
+    smith_assert_find_succeeded(PROJECT_NAME ${_sfp_PROJECT_NAME}
+                                TARGET       ${_sfp_TARGET}
+                                DIR_VARIABLE ${_sfp_DIR_VARIABLE})
+    message(STATUS "${_sfp_PROJECT_NAME} support is ON")
+    string(TOUPPER ${_sfp_NAME} _sfp_upper_name)
+    set(${_sfp_upper_name}_FOUND TRUE)
 
-    unset(_sfp_dir)
-    unset(_sfp_dir_given)
+    unset(_sfp_cached_dir)
     unset(_sfp_find_args)
+    unset(_sfp_given_dir)
+    unset(_sfp_pos)
     unset(_sfp_upper_name)
 
 endmacro(smith_find_package)
