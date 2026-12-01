@@ -30,6 +30,11 @@ packages:
   hypre:
     require:
     - spec: "+int64"
+      when: "~cuda~rocm"
+    - spec: "+mixedint"
+      when: "+cuda"
+    - spec: "+mixedint"
+      when: "+rocm"
   mfem:
     require:
     - spec: "cxxstd=20"
