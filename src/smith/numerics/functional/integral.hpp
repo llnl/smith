@@ -111,13 +111,13 @@ struct Integral {
    * test_dofs_per_elem)
    * @param differentiation_index the index of the trial space being differentiated
    */
-  void ComputeElementGradients(std::map<mfem::Geometry::Type, ExecArray<double, 3, ExecutionSpace::CPU> >& K_e,
+  void ComputeElementGradients(std::map<mfem::Geometry::Type, axom::Array<double, 3, detail::host_memory_space> >& K_e,
                                uint32_t differentiation_index) const
   {
     // if this integral actually depends on the specified variable
     if (functional_to_integral_index_.count(differentiation_index) > 0) {
       for (auto& [geometry, func] : element_gradient_[functional_to_integral_index_.at(differentiation_index)]) {
-        func(view(K_e[geometry]));
+        func(axom::ArrayView<double, 3, detail::host_memory_space>(K_e[geometry]));
       }
     }
   }
@@ -155,7 +155,7 @@ struct Integral {
   std::vector<std::map<mfem::Geometry::Type, jacobian_vector_product_func> > jvp_;
 
   /// @brief signature of element gradient kernel
-  using grad_func = std::function<void(ExecArrayView<double, 3, ExecutionSpace::CPU>)>;
+  using grad_func = std::function<void(axom::ArrayView<double, 3, detail::host_memory_space>)>;
 
   /// @brief kernels for calculation of element jacobians
   std::vector<std::map<mfem::Geometry::Type, grad_func> > element_gradient_;
