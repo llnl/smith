@@ -500,6 +500,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
         if spec.satisfies("^arpack-ng"):
             dep_dir = get_spec_path(spec, "arpack-ng", path_replacements)
             entries.append(cmake_cache_path("ARPACK_DIR", dep_dir))
+        else:
+            entries.append("# ARPACK not built\n")
 
         # optional tpls
         for dep in ("adiak", "amgx", "caliper", "enzyme", "petsc", "raja", "slepc",

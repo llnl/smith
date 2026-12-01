@@ -121,6 +121,8 @@ set(NETCDF_DIR "${TPL_ROOT}/netcdf-c-4.10.0-ovb3dkyhccnorscfnyv4tb7ofthan2jw" CA
 
 set(SUPERLUDIST_DIR "${TPL_ROOT}/superlu-dist-8.1.2-yazeblecnwh5q5ys5sddxskeyp3cmlo5" CACHE PATH "")
 
+# ARPACK not built
+
 set(ADIAK_DIR "${TPL_ROOT}/adiak-0.4.1-43uqrswfus73dkp62v6cbgwqaf2cykg6" CACHE PATH "")
 
 # AMGX not built
@@ -156,5 +158,3 @@ set(ENABLE_CLANGFORMAT OFF CACHE BOOL "")
 set(ENABLE_CLANGTIDY OFF CACHE BOOL "")
 
 set(ENABLE_DOCS OFF CACHE BOOL "")
-
-
