@@ -12,6 +12,8 @@
 #include "mpi.h"
 #include "gtest/gtest.h"
 #include "mfem.hpp"
+#include "axom/inlet.hpp"
+#include "axom/sidre.hpp"
 
 #include "smith/numerics/equation_solver.hpp"
 #include "smith/numerics/stdfunction_operator.hpp"
@@ -232,10 +234,35 @@ TEST(EquationSolverManualConvergence, InjectedManagedSolverSupportsScalarConverg
   EXPECT_LE(residual.Norml2(), 1.0e-2 * eq_solver.nonlinearSolver().GetInitialNorm());
 }
 
+TEST(EquationSolverInput, ParsesFGMRESWithNondefaultKrylovDimension)
+{
+  auto reader = std::make_unique<axom::inlet::LuaReader>();
+  ASSERT_TRUE(reader->parseString(R"(
+    equation_solver = {
+      linear = {
+        type = "iterative",
+        iterative_options = {
+          solver_type = "fgmres",
+          krylov_dimension = 17
+        }
+      }
+    }
+  )"));
+
+  axom::sidre::DataStore datastore;
+  axom::inlet::Inlet inlet(std::move(reader), datastore.getRoot());
+  auto& solver_input = inlet.addStruct("equation_solver");
+  EquationSolver::defineInputFileSchema(solver_input);
+  ASSERT_TRUE(inlet.verify());
+
+  const auto options = solver_input["linear"].get<LinearSolverOptions>();
+  EXPECT_EQ(options.linear_solver, LinearSolver::FGMRES);
+  EXPECT_EQ(options.krylov_dimension, 17);
+}
+
 TEST(LinearSolverFactory, BuildsNativeFGMRES)
 {
-  const LinearSolverOptions options{.linear_solver = LinearSolver::FGMRES,
-                                    .preconditioner = Preconditioner::None};
+  const LinearSolverOptions options{.linear_solver = LinearSolver::FGMRES, .preconditioner = Preconditioner::None};
   auto [solver, preconditioner] = buildLinearSolverAndPreconditioner(options, MPI_COMM_WORLD);
 
   EXPECT_NE(dynamic_cast<mfem::FGMRESSolver*>(solver.get()), nullptr);
@@ -299,8 +326,7 @@ auto nonlinear_solvers = testing::Values(
  * @brief Linear solvers to test. Always includes CG, GMRES, FGMRES, and SuperLU.
  * If MFEM_USE_PETSC and SMITH_USE_PETSC are set, adds LinearSolver::PetscCG and LinearSolver::PetscGMRES.
  */
-auto linear_solvers = testing::Values(LinearSolver::CG, LinearSolver::GMRES, LinearSolver::FGMRES,
-                                      LinearSolver::SuperLU
+auto linear_solvers = testing::Values(LinearSolver::CG, LinearSolver::GMRES, LinearSolver::FGMRES, LinearSolver::SuperLU
 #ifdef SMITH_USE_PETSC
                                       ,
                                       LinearSolver::PetscCG, LinearSolver::PetscGMRES

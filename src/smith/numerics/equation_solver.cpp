@@ -1324,10 +1324,10 @@ std::pair<std::unique_ptr<mfem::Solver>, std::unique_ptr<mfem::Solver>> buildLin
   iter_lin_solver->SetMaxIter(linear_opts.max_iterations);
   iter_lin_solver->SetPrintLevel(linear_opts.print_level);
 
-  SLIC_ERROR_ROOT_IF((linear_opts.linear_solver == LinearSolver::GMRES ||
-                      linear_opts.linear_solver == LinearSolver::FGMRES) &&
-                         linear_opts.krylov_dimension <= 0,
-                     "GMRES/FGMRES Krylov dimension must be positive");
+  SLIC_ERROR_ROOT_IF(
+      (linear_opts.linear_solver == LinearSolver::GMRES || linear_opts.linear_solver == LinearSolver::FGMRES) &&
+          linear_opts.krylov_dimension <= 0,
+      "GMRES/FGMRES Krylov dimension must be positive");
   if (auto* gmres = dynamic_cast<mfem::GMRESSolver*>(iter_lin_solver.get())) {
     gmres->SetKDim(linear_opts.krylov_dimension);
   }

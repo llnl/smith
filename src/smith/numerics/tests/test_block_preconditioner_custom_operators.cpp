@@ -173,8 +173,7 @@ class HypreExactDiagonalSolver : public mfem::Solver {
 
 class CountingHypreExactDiagonalSolver : public HypreExactDiagonalSolver {
  public:
-  explicit CountingHypreExactDiagonalSolver(std::shared_ptr<int> applications)
-      : applications_(std::move(applications))
+  explicit CountingHypreExactDiagonalSolver(std::shared_ptr<int> applications) : applications_(std::move(applications))
   {
   }
 
@@ -617,8 +616,7 @@ TEST(BlockSchurPreconditionerCustom, LowerFactorizationRetainsVelocityInverseRes
   solvers.push_back(std::make_unique<CountingHypreExactDiagonalSolver>(velocity_applications));
   solvers.push_back(std::make_unique<CountingHypreExactDiagonalSolver>(schur_applications));
 
-  smith::BlockSchurPreconditioner P(std::move(solvers), smith::BlockSchurType::Lower,
-                                    smith::SchurApproxType::A22Only);
+  smith::BlockSchurPreconditioner P(std::move(solvers), smith::BlockSchurType::Lower, smith::SchurApproxType::A22Only);
   P.SetOperator(A);
 
   Vector rhs(2 * n), actual(2 * n), expected(2 * n);
@@ -659,11 +657,10 @@ TEST(BlockSchurPreconditionerCustom, FactorizationsUseExpectedInverseApplication
   A.SetBlock(1, 0, A21o.A.get());
   A.SetBlock(1, 1, A22o.A.get());
 
-  const std::vector<std::tuple<smith::BlockSchurType, int, int>> cases{
-      {smith::BlockSchurType::Diagonal, 1, 1},
-      {smith::BlockSchurType::Lower, 1, 1},
-      {smith::BlockSchurType::Upper, 2, 1},
-      {smith::BlockSchurType::Full, 2, 1}};
+  const std::vector<std::tuple<smith::BlockSchurType, int, int>> cases{{smith::BlockSchurType::Diagonal, 1, 1},
+                                                                       {smith::BlockSchurType::Lower, 1, 1},
+                                                                       {smith::BlockSchurType::Upper, 2, 1},
+                                                                       {smith::BlockSchurType::Full, 2, 1}};
 
   for (const auto& [factorization, expected_velocity_applications, expected_schur_applications] : cases) {
     auto velocity_applications = std::make_shared<int>(0);
