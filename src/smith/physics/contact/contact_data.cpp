@@ -476,8 +476,7 @@ std::unique_ptr<mfem::HypreParMatrix> ContactData::contactSubspaceTransferOperat
   double* data = Rsparse.GetData();
 
   std::unique_ptr<mfem::HypreParMatrix> restriction_operator = std::make_unique<mfem::HypreParMatrix>(
-      comm, nrows_loc, nrows_glb, ncols_glb, I, J_hypre.data(), data, row_offsets,
-      col_offsets);
+      comm, nrows_loc, nrows_glb, ncols_glb, I, J_hypre.data(), data, row_offsets, col_offsets);
   // convert restriction operator
   // to a contact dof to displacement
   // dof transfer operator
