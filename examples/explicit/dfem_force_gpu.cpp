@@ -11,6 +11,7 @@
 #include "smith/physics/mesh.hpp"
 #include "smith/physics/state/state_manager.hpp"
 
+#include "smith/physics/dfem_explicit_dynamics_helpers.hpp"
 #include "smith/physics/functional_weak_form.hpp"
 #include "smith/physics/dfem_solid_weak_form.hpp"
 #include "smith/physics/dfem_mass_weak_form.hpp"
@@ -18,63 +19,6 @@
 auto element_shape = mfem::Element::QUADRILATERAL;
 
 const std::string MESHTAG = "mesh";
-
-namespace mfem {
-namespace future {
-
-/**
- * @brief Compute Green's strain from the displacement gradient
- */
-template <typename T, int dim>
-SMITH_HOST_DEVICE auto greenStrain(const tensor<T, dim, dim>& grad_u)
-{
-  return 0.5 * (grad_u + transpose(grad_u) + dot(transpose(grad_u), grad_u));
-}
-
-}  // namespace future
-}  // namespace mfem
-
-namespace smith {
-
-// NOTE (EBC): NeoHookean is not working with dfem on device with HIP, since some needed LLVM intrinsics are not
-// implemented in Enzyme with the call to log1p()/log().
-struct StVenantKirchhoffWithFieldDensityDfem {
-  static constexpr int dim = 2;
-
-  /**
-   * @brief stress calculation for a St. Venant Kirchhoff material model
-   *
-   * @tparam T Type of the displacement gradient components (number-like)
-   *
-   * @param[in] grad_u Displacement gradient
-   *
-   * @return The first Piola stress
-   */
-  template <typename T, int dim, typename Density>
-  SMITH_HOST_DEVICE auto pkStress(double, const mfem::future::tensor<T, dim, dim>& du_dX,
-                                  const mfem::future::tensor<T, dim, dim>&, const Density&) const
-  {
-    auto I = mfem::future::IdentityMatrix<dim>();
-    auto F = du_dX + I;
-    const auto E = mfem::future::greenStrain(du_dX);
-
-    // stress
-    const auto S = K * mfem::future::tr(E) * I + 2.0 * G * mfem::future::dev(E);
-    return mfem::future::tuple{mfem::future::dot(F, S)};
-  }
-
-  /// @brief interpolates density field
-  template <typename Density>
-  SMITH_HOST_DEVICE auto density(const Density& density) const
-  {
-    return density;
-  }
-
-  double K;  ///< Bulk modulus
-  double G;  ///< Shear modulus
-};
-
-}  // namespace smith
 
 int main(int argc, char* argv[])
 {
@@ -157,25 +101,16 @@ int main(int argc, char* argv[])
   int ir_order = 3;
   const mfem::IntegrationRule& displacement_ir = mfem::IntRules.Get(disp.space().GetFE(0)->GetGeomType(), ir_order);
   mfem::Array<int> solid_attrib({1});
-  solid_dfem_weak_form->setMaterial<SolidMaterialDfem, smith::ScalarParameter<0>>(solid_attrib, dfem_mat,
-                                                                                  displacement_ir);
+  solid_dfem_weak_form->setMaterialResidualOnly<SolidMaterialDfem, smith::ScalarParameter<0>>(solid_attrib, dfem_mat,
+                                                                                              displacement_ir);
 
-  mfem::future::tensor<mfem::real_t, dim> g({0.0, -9.81});  // gravity vector
   mfem::future::tuple<mfem::future::Value<SolidT::DISPLACEMENT>, mfem::future::Value<SolidT::VELOCITY>,
                       mfem::future::Value<SolidT::ACCELERATION>, mfem::future::Gradient<SolidT::COORDINATES>,
                       mfem::future::Weight, mfem::future::Value<SolidT::NUM_STATE_VARS>>
       g_inputs{};
   mfem::future::tuple<mfem::future::Value<SolidT::NUM_STATE_VARS + 1>> g_outputs{};
-  solid_dfem_weak_form->addBodyIntegral(
-      solid_attrib,
-      [=] SMITH_HOST_DEVICE(const mfem::future::tensor<mfem::real_t, dim>&,
-                            const mfem::future::tensor<mfem::real_t, dim>&,
-                            const mfem::future::tensor<mfem::real_t, dim>&,
-                            const mfem::future::tensor<mfem::real_t, dim, dim>& dX_dxi, mfem::real_t weight, double) {
-        auto J = mfem::future::det(dX_dxi) * weight;
-        return mfem::future::tuple{g * J};
-      },
-      g_inputs, g_outputs, displacement_ir, std::index_sequence<>{});
+  solid_dfem_weak_form->addBodyIntegral(solid_attrib, smith::ExplicitDynamicsGravityBodyLoad{}, g_inputs, g_outputs,
+                                        displacement_ir, std::index_sequence<>{});
 
   states[DISPLACEMENT] = 0.0;
   states[VELOCITY].setFromFieldFunction([](smith::tensor<double, dim>) {
