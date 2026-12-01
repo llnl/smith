@@ -4,36 +4,36 @@
 # CMake executable path: /usr/tce/packages/cmake/cmake-3.30.5/bin/cmake
 #------------------------------------------------------------------------------
 
-set(CMAKE_PREFIX_PATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/axom-0.14.0.2-22pai2yxak6alrgiwi3y6bmnrbb3e75v;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/caliper-2.15.0-23tvc4ekvzoix7vlfpsx5mcukpbpcigk;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/conduit-0.9.6-5hhlh7glr2376aejvyfnnleezm5z6wgo;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/mfem-4.10.0.1-h4yufwkbmj67mnupjnfy46btbei7zxoq;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/raja-2025.12.2-ehjsjnlxco3awfgaymwqn5hxjjbbqvua;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/umpire-2025.12.0-4b57fjxuqfhnzf4aovxcyr7g4663ucl3;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/adiak-0.4.1-u3jrzo5seqyb35mc7bvqhuz3hb4kkz6e;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/enzyme-0.0.266-gdlohicu7zimhyfvuker74vumuyefaod;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/netcdf-c-4.10.0-sh2uj2xzrl3fwde6ifr6zu5rsfdu6uwg;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/slepc-3.23.3-wokjxfn36crbvfkt7njdeqiv6iu62kju;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/sundials-7.7.0-zt4cttyfagvx6agispynsxtkcghepoti;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/superlu-dist-8.1.2-v5yhlmqtj37nu75xfxex6e23m5mlqdwz;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/camp-2025.12.0-eks7zbep57q5hgrkzgpytv3xpg56pdmc;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/fmt-12.1.0-qv34sq36w2p3bslrkcgx7uohnh2gvzl5;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/hdf5-1.8.23-b23gp2nr3zcydeib3td6je3kh33mpw47;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/arpack-ng-3.9.1-ckf5ihgaeqmatkhr4o3f6e6zkyowkohz;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/petsc-3.23.7-rea2hem5agre7fcjrneq5hexw6vommff;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/hypre-2.33.0-e7dpo3bkyolrtxqokw3zusuar7cjmzfy;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/strumpack-8.0.0-lkffi3hb63hjdvetccwav6bnmixyddna;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/netlib-scalapack-2.2.3-tiagwbh34znwakxmxvx65hlsnhrfxjac;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/parmetis-4.0.3-hjeixpmdobrtrwky43t7eltaw3gspiep;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/none-none/gcc-runtime-13.3.1-qxcsdaovvsn7p4vmv6mjs56shb3brse2;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/metis-5.1.0-h3jw6wcumjbihtkmg53bly3mk3dojrku;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/none-none/compiler-wrapper-1.1.0-pbd2ayub7z6lkuzpvgsnzfsycl3xbuy3;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/python-3.11.7;/usr/tce/packages/cmake/cmake-3.30.5;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/cppcheck-2.9;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/doxygen-1.9.8;/usr/tce/packages/gcc/gcc-13.3.1;/usr/tce/packages/clang/clang-19.1.3;/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic;/usr/tce/packages/python/python-3.9.12" CACHE STRING "")
+set(CMAKE_PREFIX_PATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/axom-0.15.0.1-zc7a525oyqpwwgjip33kdmg2xij263g3;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/caliper-2.15.0-rxi7z2yb4l3iqq2owetuyvu3aahnymaq;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/conduit-0.9.6-ruzrtzbhyzk56pbfd4o322yspuu4fowk;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/mfem-4.10.0.2-ubyrdas5vzemboq3j2yto3j6g3zvvyof;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/raja-2026.07.1-axnlphxaqeyqdcfeg45zks3wefzj3pdf;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/umpire-2026.07.2-f6r6zw5fw7vgc5kyoezotxmpfipsdie5;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/adiak-0.4.1-l3ldooevnehclee3yd6yhcz3oszmrtwq;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/enzyme-0.0.309-e4mbrgkvx6yxivw6b5yn37rdkossmpn6;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/netcdf-c-4.10.0-ti4vuhzcra3ob2w7bu4puloyiz7wkmwr;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/slepc-3.23.3-cyey3cno2mbq4lbwhq334kcu5kfvey7f;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/sundials-7.9.0-2jpr7zqqtt7aw6xgws2asc3nrkcfi7i7;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/superlu-dist-8.1.2-j2q2zz6g3j35bzhujngd5drg6jhcfqjw;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/camp-2026.07.2-ytv4f2s3cfl4xqlwlpqwgouv5f6caxl5;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/fmt-12.1.0-w646rvx6f3vtvzgnhmvvrb6emcdyeywl;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/hdf5-1.8.23-dexuonxvcdnazg5lkipg374c2fgfr25k;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/arpack-ng-3.9.1-keebnfhtongzqkmssl3bq2jdczkj5drs;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/petsc-3.23.7-22mq5xtnjy56ammdgr35fxcru32g6o3q;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/hypre-2.33.0-qrozfb65lqlgaxqbqfpvrjfx7tbmvzba;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/strumpack-8.1.0-27oeolqj6jk3ye6aak4ngy6pylcqbhu4;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/netlib-scalapack-2.2.3-d2jju54rzezaayzhswpz7kivgklgliew;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/parmetis-4.0.3-6incditqpk3prspuy6g7rabtzmfpox5y;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/none-none/gcc-runtime-13.3.1-se2crmbkynprji2436udw4nrudaf2ss6;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/metis-5.1.0-wfksbxpap2hka5k5caz77mmsoj7jcchq;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/none-none/compiler-wrapper-1.1.0-d6pyn3x26zqncavkwn6y7b3lh5w3wlcn;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/python-3.11.7;/usr/tce/packages/cmake/cmake-3.30.5;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/cppcheck-2.9;/usr/workspace/smithdev/devtools/toss_4_x86_64_ib/latest/doxygen-1.9.8;/usr/tce/packages/gcc/gcc-13.3.1;/usr/tce/packages/clang/clang-19.1.3;/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic;/usr/tce/packages/python/python-3.9.12" CACHE STRING "")
 
 set(CMAKE_INSTALL_RPATH_USE_LINK_PATH "ON" CACHE STRING "")
 
-set(CMAKE_BUILD_RPATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/smith-develop-uq5yu4ws3p74l63l5inprawt2so5xuwi/lib;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/smith-develop-uq5yu4ws3p74l63l5inprawt2so5xuwi/lib64;;/usr/tce/backend/installations/linux-rhel8-x86_64/gcc-13.3.1/llvm-19.1.3-gy2lu5xbi4csr2k47emlajzfs5mlsd4g/lib/x86_64-unknown-linux-gnu;/opt/rh/gcc-toolset-13/root/usr/lib/gcc/x86_64-redhat-linux/13;/usr/tce/packages/clang/clang-19.1.3/lib;/collab/usr/global/tools/tce4/packages/gcc/gcc-13.3.1/lib/gcc/x86_64-redhat-linux/13" CACHE STRING "")
+set(CMAKE_BUILD_RPATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/smith-develop-ridhcn7ddbusysgldhla3ssuzzu2t4xd/lib;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/smith-develop-ridhcn7ddbusysgldhla3ssuzzu2t4xd/lib64;.;/usr/tce/backend/installations/linux-rhel8-x86_64/gcc-13.3.1/llvm-19.1.3-gy2lu5xbi4csr2k47emlajzfs5mlsd4g/lib/x86_64-unknown-linux-gnu;/opt/rh/gcc-toolset-13/root/usr/lib/gcc/x86_64-redhat-linux/13;/usr/tce/packages/clang/clang-19.1.3/lib;/collab/usr/global/tools/tce4/packages/gcc/gcc-13.3.1/lib/gcc/x86_64-redhat-linux/13" CACHE STRING "")
 
-set(CMAKE_INSTALL_RPATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/smith-develop-uq5yu4ws3p74l63l5inprawt2so5xuwi/lib;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3/smith-develop-uq5yu4ws3p74l63l5inprawt2so5xuwi/lib64;;/usr/tce/backend/installations/linux-rhel8-x86_64/gcc-13.3.1/llvm-19.1.3-gy2lu5xbi4csr2k47emlajzfs5mlsd4g/lib/x86_64-unknown-linux-gnu;/opt/rh/gcc-toolset-13/root/usr/lib/gcc/x86_64-redhat-linux/13;/usr/tce/packages/clang/clang-19.1.3/lib;/collab/usr/global/tools/tce4/packages/gcc/gcc-13.3.1/lib/gcc/x86_64-redhat-linux/13" CACHE STRING "")
+set(CMAKE_INSTALL_RPATH "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/smith-develop-ridhcn7ddbusysgldhla3ssuzzu2t4xd/lib;/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3/smith-develop-ridhcn7ddbusysgldhla3ssuzzu2t4xd/lib64;.;/usr/tce/backend/installations/linux-rhel8-x86_64/gcc-13.3.1/llvm-19.1.3-gy2lu5xbi4csr2k47emlajzfs5mlsd4g/lib/x86_64-unknown-linux-gnu;/opt/rh/gcc-toolset-13/root/usr/lib/gcc/x86_64-redhat-linux/13;/usr/tce/packages/clang/clang-19.1.3/lib;/collab/usr/global/tools/tce4/packages/gcc/gcc-13.3.1/lib/gcc/x86_64-redhat-linux/13" CACHE STRING "")
 
 set(CMAKE_BUILD_TYPE "Release" CACHE STRING "")
 
 #------------------------------------------------------------------------------
 # Compilers
 #------------------------------------------------------------------------------
-# Compiler Spec: llvm@19.1.3/7r5zuy4x4ghlk2vvwaaxbuirnsa2sase
+# Compiler Spec: llvm@19.1.3/mn7z34e4geiddardkdk7gvq6n4ibricr
 #------------------------------------------------------------------------------
 if(DEFINED ENV{SPACK_CC})
 
-  set(CMAKE_C_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/none-none/compiler-wrapper-1.1.0-pbd2ayub7z6lkuzpvgsnzfsycl3xbuy3/libexec/spack/clang/clang" CACHE PATH "")
+  set(CMAKE_C_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/none-none/compiler-wrapper-1.1.0-d6pyn3x26zqncavkwn6y7b3lh5w3wlcn/libexec/spack/clang/clang" CACHE FILEPATH "")
 
-  set(CMAKE_CXX_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/none-none/compiler-wrapper-1.1.0-pbd2ayub7z6lkuzpvgsnzfsycl3xbuy3/libexec/spack/clang/clang++" CACHE PATH "")
+  set(CMAKE_CXX_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/none-none/compiler-wrapper-1.1.0-d6pyn3x26zqncavkwn6y7b3lh5w3wlcn/libexec/spack/clang/clang++" CACHE FILEPATH "")
 
-  set(CMAKE_Fortran_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/none-none/compiler-wrapper-1.1.0-pbd2ayub7z6lkuzpvgsnzfsycl3xbuy3/libexec/spack/gcc/gfortran" CACHE PATH "")
+  set(CMAKE_Fortran_COMPILER "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/none-none/compiler-wrapper-1.1.0-d6pyn3x26zqncavkwn6y7b3lh5w3wlcn/libexec/spack/gcc/gfortran" CACHE FILEPATH "")
 
 else()
 
-  set(CMAKE_C_COMPILER "/usr/tce/packages/clang/clang-19.1.3-magic/bin/clang" CACHE PATH "")
+  set(CMAKE_C_COMPILER "/usr/tce/packages/clang/clang-19.1.3-magic/bin/clang" CACHE FILEPATH "")
 
-  set(CMAKE_CXX_COMPILER "/usr/tce/packages/clang/clang-19.1.3-magic/bin/clang++" CACHE PATH "")
+  set(CMAKE_CXX_COMPILER "/usr/tce/packages/clang/clang-19.1.3-magic/bin/clang++" CACHE FILEPATH "")
 
-  set(CMAKE_Fortran_COMPILER "/usr/tce/packages/gcc/gcc-13.3.1/bin/gfortran" CACHE PATH "")
+  set(CMAKE_Fortran_COMPILER "/usr/tce/packages/gcc/gcc-13.3.1/bin/gfortran" CACHE FILEPATH "")
 
 endif()
 
@@ -47,13 +47,13 @@ set(CMAKE_Fortran_FLAGS "-fPIC" CACHE STRING "")
 # MPI
 #------------------------------------------------------------------------------
 
-set(MPI_C_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpicc" CACHE PATH "")
+set(MPI_C_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpicc" CACHE FILEPATH "")
 
-set(MPI_CXX_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpicxx" CACHE PATH "")
+set(MPI_CXX_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpicxx" CACHE FILEPATH "")
 
-set(MPI_Fortran_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpif90" CACHE PATH "")
+set(MPI_Fortran_COMPILER "/usr/tce/packages/mvapich2/mvapich2-2.3.7-clang-19.1.3-magic/bin/mpif90" CACHE FILEPATH "")
 
-set(MPIEXEC_EXECUTABLE "/usr/bin/srun" CACHE PATH "")
+set(MPIEXEC_EXECUTABLE "/usr/bin/srun" CACHE FILEPATH "")
 
 set(MPIEXEC_NUMPROC_FLAG "-n" CACHE STRING "")
 
@@ -63,57 +63,61 @@ set(ENABLE_MPI ON CACHE BOOL "")
 # Hardware
 #------------------------------------------------------------------------------
 
+#------------------------------------------------
+# OpenMP
+#------------------------------------------------
+
 set(ENABLE_OPENMP ON CACHE BOOL "")
 
 #------------------------------------------------------------------------------
 # TPLs
 #------------------------------------------------------------------------------
 
-set(TPL_ROOT "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_09_03_11_32_31/llvm-19.1.3" CACHE PATH "")
+set(TPL_ROOT "/usr/WS2/smithdev/libs/smith/toss_4_x86_64_ib/rzwhippet/2026_11_30_16_07_14/llvm-19.1.3" CACHE PATH "")
 
-set(AXOM_DIR "${TPL_ROOT}/axom-0.14.0.2-22pai2yxak6alrgiwi3y6bmnrbb3e75v" CACHE PATH "")
+set(AXOM_DIR "${TPL_ROOT}/axom-0.15.0.1-zc7a525oyqpwwgjip33kdmg2xij263g3" CACHE PATH "")
 
-set(CAMP_DIR "${TPL_ROOT}/camp-2025.12.0-eks7zbep57q5hgrkzgpytv3xpg56pdmc" CACHE PATH "")
+set(CAMP_DIR "${TPL_ROOT}/camp-2026.07.2-ytv4f2s3cfl4xqlwlpqwgouv5f6caxl5" CACHE PATH "")
 
-set(CONDUIT_DIR "${TPL_ROOT}/conduit-0.9.6-5hhlh7glr2376aejvyfnnleezm5z6wgo" CACHE PATH "")
+set(CONDUIT_DIR "${TPL_ROOT}/conduit-0.9.6-ruzrtzbhyzk56pbfd4o322yspuu4fowk" CACHE PATH "")
 
 set(LUA_DIR "/usr" CACHE PATH "")
 
-set(MFEM_DIR "${TPL_ROOT}/mfem-4.10.0.1-h4yufwkbmj67mnupjnfy46btbei7zxoq" CACHE PATH "")
+set(MFEM_DIR "${TPL_ROOT}/mfem-4.10.0.2-ubyrdas5vzemboq3j2yto3j6g3zvvyof" CACHE PATH "")
 
-set(HDF5_DIR "${TPL_ROOT}/hdf5-1.8.23-b23gp2nr3zcydeib3td6je3kh33mpw47" CACHE PATH "")
+set(HDF5_DIR "${TPL_ROOT}/hdf5-1.8.23-dexuonxvcdnazg5lkipg374c2fgfr25k" CACHE PATH "")
 
-set(HYPRE_DIR "${TPL_ROOT}/hypre-2.33.0-e7dpo3bkyolrtxqokw3zusuar7cjmzfy" CACHE PATH "")
+set(HYPRE_DIR "${TPL_ROOT}/hypre-2.33.0-qrozfb65lqlgaxqbqfpvrjfx7tbmvzba" CACHE PATH "")
 
-set(METIS_DIR "${TPL_ROOT}/metis-5.1.0-h3jw6wcumjbihtkmg53bly3mk3dojrku" CACHE PATH "")
+set(METIS_DIR "${TPL_ROOT}/metis-5.1.0-wfksbxpap2hka5k5caz77mmsoj7jcchq" CACHE PATH "")
 
-set(PARMETIS_DIR "${TPL_ROOT}/parmetis-4.0.3-hjeixpmdobrtrwky43t7eltaw3gspiep" CACHE PATH "")
+set(PARMETIS_DIR "${TPL_ROOT}/parmetis-4.0.3-6incditqpk3prspuy6g7rabtzmfpox5y" CACHE PATH "")
 
-set(NETCDF_DIR "${TPL_ROOT}/netcdf-c-4.10.0-sh2uj2xzrl3fwde6ifr6zu5rsfdu6uwg" CACHE PATH "")
+set(NETCDF_DIR "${TPL_ROOT}/netcdf-c-4.10.0-ti4vuhzcra3ob2w7bu4puloyiz7wkmwr" CACHE PATH "")
 
-set(SUPERLUDIST_DIR "${TPL_ROOT}/superlu-dist-8.1.2-v5yhlmqtj37nu75xfxex6e23m5mlqdwz" CACHE PATH "")
+set(SUPERLUDIST_DIR "${TPL_ROOT}/superlu-dist-8.1.2-j2q2zz6g3j35bzhujngd5drg6jhcfqjw" CACHE PATH "")
 
-set(ARPACK_DIR "${TPL_ROOT}/arpack-ng-3.9.1-ckf5ihgaeqmatkhr4o3f6e6zkyowkohz" CACHE PATH "")
+set(ARPACK_DIR "${TPL_ROOT}/arpack-ng-3.9.1-keebnfhtongzqkmssl3bq2jdczkj5drs" CACHE PATH "")
 
-set(ADIAK_DIR "${TPL_ROOT}/adiak-0.4.1-u3jrzo5seqyb35mc7bvqhuz3hb4kkz6e" CACHE PATH "")
+set(ADIAK_DIR "${TPL_ROOT}/adiak-0.4.1-l3ldooevnehclee3yd6yhcz3oszmrtwq" CACHE PATH "")
 
 # AMGX not built
 
-set(CALIPER_DIR "${TPL_ROOT}/caliper-2.15.0-23tvc4ekvzoix7vlfpsx5mcukpbpcigk" CACHE PATH "")
+set(CALIPER_DIR "${TPL_ROOT}/caliper-2.15.0-rxi7z2yb4l3iqq2owetuyvu3aahnymaq" CACHE PATH "")
 
-set(ENZYME_DIR "${TPL_ROOT}/enzyme-0.0.266-gdlohicu7zimhyfvuker74vumuyefaod" CACHE PATH "")
+set(ENZYME_DIR "${TPL_ROOT}/enzyme-0.0.309-e4mbrgkvx6yxivw6b5yn37rdkossmpn6" CACHE PATH "")
 
-set(PETSC_DIR "${TPL_ROOT}/petsc-3.23.7-rea2hem5agre7fcjrneq5hexw6vommff" CACHE PATH "")
+set(PETSC_DIR "${TPL_ROOT}/petsc-3.23.7-22mq5xtnjy56ammdgr35fxcru32g6o3q" CACHE PATH "")
 
-set(RAJA_DIR "${TPL_ROOT}/raja-2025.12.2-ehjsjnlxco3awfgaymwqn5hxjjbbqvua" CACHE PATH "")
+set(RAJA_DIR "${TPL_ROOT}/raja-2026.07.1-axnlphxaqeyqdcfeg45zks3wefzj3pdf" CACHE PATH "")
 
-set(SLEPC_DIR "${TPL_ROOT}/slepc-3.23.3-wokjxfn36crbvfkt7njdeqiv6iu62kju" CACHE PATH "")
+set(SLEPC_DIR "${TPL_ROOT}/slepc-3.23.3-cyey3cno2mbq4lbwhq334kcu5kfvey7f" CACHE PATH "")
 
-set(STRUMPACK_DIR "${TPL_ROOT}/strumpack-8.0.0-lkffi3hb63hjdvetccwav6bnmixyddna" CACHE PATH "")
+set(STRUMPACK_DIR "${TPL_ROOT}/strumpack-8.1.0-27oeolqj6jk3ye6aak4ngy6pylcqbhu4" CACHE PATH "")
 
-set(SUNDIALS_DIR "${TPL_ROOT}/sundials-7.7.0-zt4cttyfagvx6agispynsxtkcghepoti" CACHE PATH "")
+set(SUNDIALS_DIR "${TPL_ROOT}/sundials-7.9.0-2jpr7zqqtt7aw6xgws2asc3nrkcfi7i7" CACHE PATH "")
 
-set(UMPIRE_DIR "${TPL_ROOT}/umpire-2025.12.0-4b57fjxuqfhnzf4aovxcyr7g4663ucl3" CACHE PATH "")
+set(UMPIRE_DIR "${TPL_ROOT}/umpire-2026.07.2-f6r6zw5fw7vgc5kyoezotxmpfipsdie5" CACHE PATH "")
 
 # TRIBOL not built
 
