@@ -436,10 +436,10 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
 
     # Prevent unhelpful warnings by removing duplicate rpaths set in MFEM's config.mk MFEM_EXT_LIBS
     if(APPLE)
-        get_target_property(_link_str ${_target} INTERFACE_LINK_LIBRARIES)
+        get_target_property(_link_str mfem INTERFACE_LINK_LIBRARIES)
         separate_arguments(_link_list UNIX_COMMAND "${_link_str}")
         list(REMOVE_DUPLICATES _link_list)
-        set_target_properties(${_target} PROPERTIES INTERFACE_LINK_LIBRARIES "${_link_list}")
+        set_target_properties(mfem PROPERTIES INTERFACE_LINK_LIBRARIES "${_link_list}")
         unset(_link_str)
         unset(_link_libs)
     endif()
