@@ -13,4 +13,4 @@ class Axom(BuiltinAxom):
     # Note: Make sure this sha coincides with the git submodule
     # Note: We add a number to the end of the real version number to indicate that we have
     # moved forward past the release. Increment the last number when updating the commit sha.
-    version("0.15.0.1", commit="bf9c43186c077730da7b4cba7116a12119394579", submodules=True, preferred=True)
+    version("0.15.0.1", commit="12ac36dfb16cce0a7ebda25cf35df4630c4cff22", submodules=True, preferred=True)

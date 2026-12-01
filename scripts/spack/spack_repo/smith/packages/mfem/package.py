@@ -12,7 +12,7 @@ class Mfem(BuiltinMfem):
     # Note: Make sure this sha coincides with the git submodule
     # Note: We add a number to the end of the real version number to indicate that we have
     # moved forward past the release. Increment the last number when updating the commit sha.
-    version("4.10.0.2", commit="35e3f7151fc174cbe8d4a0f4a9d63072eae16fba")
+    version("4.10.0.2", commit="8f4d35eed4f85d0bf9f899bca35bb493e6d577d9")
 
     variant('asan', default=False, description='Add Address Sanitizer flags')
 
