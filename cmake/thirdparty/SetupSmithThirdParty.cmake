@@ -126,24 +126,6 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     endif()
 
     #------------------------------------------------------------------------------
-    # Conduit (found via Axom)
-    #------------------------------------------------------------------------------
-    if(CONDUIT_DIR)
-        set(CONDUIT_FOUND TRUE)
-    else()
-        MESSAGE(FATAL_ERROR "Could not find Conduit. Conduit requires explicit CONDUIT_DIR.")
-    endif()
-
-    #------------------------------------------------------------------------------
-    # HDF5 (found via Axom)
-    #------------------------------------------------------------------------------
-    if (HDF5_DIR)
-        set(HDF5_FOUND TRUE)
-    else()
-        MESSAGE(FATAL_ERROR "Could not find HDF5. HDF5 requires explicit HDF5_DIR.")
-    endif()
-
-    #------------------------------------------------------------------------------
     # Sundials
     #------------------------------------------------------------------------------
     if (SUNDIALS_DIR)
@@ -565,6 +547,23 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         set(ENABLE_FORTRAN ON CACHE BOOL "" FORCE)
     endif()
 
+    #------------------------------------------------------------------------------
+    # Conduit (found via Axom)
+    #------------------------------------------------------------------------------
+    if(CONDUIT_DIR AND AXOM_FOUND)
+        set(CONDUIT_FOUND TRUE)
+    else()
+        MESSAGE(FATAL_ERROR "Could not find Conduit. Conduit is found via Axom.")
+    endif()
+
+    #------------------------------------------------------------------------------
+    # HDF5 (found via Axom)
+    #------------------------------------------------------------------------------
+    if (HDF5_DIR AND AXOM_FOUND)
+        set(HDF5_FOUND TRUE)
+    else()
+        MESSAGE(FATAL_ERROR "Could not find HDF5. HDF5 is found via Axom.")
+    endif()
 
     #------------------------------------------------------------------------------
     # Submodule Third Party Libraries
@@ -572,7 +571,7 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     # These are included in the regular build of Smith due to the close and
     # tied development cycles.
     #------------------------------------------------------------------------------
-    
+
 
     #---------------------------
     # ContinuationSolvers
