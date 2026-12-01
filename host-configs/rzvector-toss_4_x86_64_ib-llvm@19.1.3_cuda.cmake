@@ -122,6 +122,8 @@ set(NETCDF_DIR "${TPL_ROOT}/netcdf-c-4.10.0-ti4vuhzcra3ob2w7bu4puloyiz7wkmwr" CA
 
 set(SUPERLUDIST_DIR "${TPL_ROOT}/superlu-dist-8.1.2-j2q2zz6g3j35bzhujngd5drg6jhcfqjw" CACHE PATH "")
 
+# ARPACK not built
+
 set(ARPACK_DIR "${TPL_ROOT}/arpack-ng-3.9.1-keebnfhtongzqkmssl3bq2jdczkj5drs" CACHE PATH "")
 
 set(ADIAK_DIR "${TPL_ROOT}/adiak-0.4.1-l3ldooevnehclee3yd6yhcz3oszmrtwq" CACHE PATH "")
@@ -163,5 +165,3 @@ set(SPHINX_EXECUTABLE "${DEVTOOLS_ROOT}/python-3.11.7/bin/sphinx-build" CACHE PA
 set(CPPCHECK_EXECUTABLE "${DEVTOOLS_ROOT}/cppcheck-2.9/bin/cppcheck" CACHE PATH "")
 
 set(DOXYGEN_EXECUTABLE "${DEVTOOLS_ROOT}/doxygen-1.9.8/bin/doxygen" CACHE PATH "")
-
-
