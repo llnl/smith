@@ -77,13 +77,13 @@ std::shared_ptr<smith::ComposableWeakForm<1>> makeDiffusionForm(const std::share
   auto primary = std::make_shared<PrimaryForm<order>>("dg_diffusion", mesh, u.space(), inputs);
   auto constraint = std::make_shared<ConstraintForm<order>>("dg_gradient", mesh, sigma->space(), inputs);
 
-  // Form interior penalty term from characteristic size h^{-1}
+  // Form penalty term from characteristic size h^{-1}
   double h_min, h_max, kappa_min, kappa_max;
   mesh->mfemParMesh().GetCharacteristics(h_min, h_max, kappa_min, kappa_max);
   const double penalty = 4.0 * order * (order + 1) / h_min;
 
   // (sigma, grad(v)) - (f, v) - <sigma_hat . n, v> = 0.
-  // using interior penalty for sigma_hat
+  // using LDG with central fluxes (beta=0) for sigma_hat
   primary->addBodyIntegral(smith::DependsOn<1>{}, mesh->entireBodyName(),
                            [](const smith::TimeInfo&, auto X, auto flux) {
                              using std::sin;
