@@ -4,9 +4,8 @@
 //
 // SPDX-License-Identifier: (BSD-3-Clause)
 
-#include <fstream>
-#include <iostream>
 #include <cmath>
+#include <memory>
 #include <string>
 
 #include "gtest/gtest.h"
@@ -19,8 +18,8 @@
 #include "smith/numerics/functional/tensor.hpp"
 #include "smith/mesh_utils/mesh_utils.hpp"
 #include "smith/numerics/functional/tests/check_gradient.hpp"
-#include "smith/infrastructure/mpi_fstream.hpp"
 #include "smith/infrastructure/application_manager.hpp"
+#include "smith/infrastructure/logger.hpp"
 
 using namespace smith;
 
@@ -121,11 +120,11 @@ void boundary_test(mfem::ParMesh& mesh, H1<p> test, H1<p> trial, Dimension<dim>)
   subtract(r1, r2, diff);
 
   if (verbose) {
-    mpi::out << "sum(r1):  " << r1.Sum() << std::endl;
-    mpi::out << "sum(r2):  " << r2.Sum() << std::endl;
-    mpi::out << "||r1||: " << r1.Norml2() << std::endl;
-    mpi::out << "||r2||: " << r2.Norml2() << std::endl;
-    mpi::out << "||r1-r2||/||r1||: " << diff.Norml2() / r1.Norml2() << std::endl;
+    SLIC_INFO("sum(r1):  " << r1.Sum());
+    SLIC_INFO("sum(r2):  " << r2.Sum());
+    SLIC_INFO("||r1||: " << r1.Norml2());
+    SLIC_INFO("||r2||: " << r2.Norml2());
+    SLIC_INFO("||r1-r2||/||r1||: " << diff.Norml2() / r1.Norml2());
   }
 
   if (r1.Norml2() < 1.0e-15) {
@@ -200,11 +199,11 @@ void boundary_test(mfem::ParMesh& mesh, L2<p> test, L2<p> trial, Dimension<dim>)
   subtract(r1, r2, diff);
 
   if (verbose) {
-    mpi::out << "sum(r1):  " << r1.Sum() << std::endl;
-    mpi::out << "sum(r2):  " << r2.Sum() << std::endl;
-    mpi::out << "||r1||: " << r1.Norml2() << std::endl;
-    mpi::out << "||r2||: " << r2.Norml2() << std::endl;
-    mpi::out << "||r1-r2||/||r1||: " << diff.Norml2() / r1.Norml2() << std::endl;
+    SLIC_INFO("sum(r1):  " << r1.Sum());
+    SLIC_INFO("sum(r2):  " << r2.Sum());
+    SLIC_INFO("||r1||: " << r1.Norml2());
+    SLIC_INFO("||r2||: " << r2.Norml2());
+    SLIC_INFO("||r1-r2||/||r1||: " << diff.Norml2() / r1.Norml2());
   }
 
   if (r1.Norml2() < 1.0e-15) {

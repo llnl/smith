@@ -17,13 +17,11 @@ set(infrastructure_headers
     accelerator.hpp
     application_manager.hpp
     cli.hpp
-    debug_print.hpp
     format.hpp
     ${PROJECT_BINARY_DIR}/include/smith/infrastructure/git_sha.hpp
     input.hpp
     logger.hpp
     memory.hpp
-    mpi_fstream.hpp
     output.hpp
     profiling.hpp
     )
@@ -35,7 +33,6 @@ set(infrastructure_sources
     cli.cpp
     input.cpp
     logger.cpp
-    mpi_fstream.cpp
     output.cpp
     profiling.cpp
     )
@@ -59,8 +56,6 @@ smith_write_unified_header(
     NAME    infrastructure
     HEADERS ${infrastructure_headers}
     EXCLUDE accelerator.hpp
-            debug_print.hpp
-            mpi_fstream.hpp
     )
 
 target_include_directories(smith_infrastructure PUBLIC
