@@ -886,9 +886,10 @@ class Functional<test(trials...), exec> {
             const auto& trial_restriction = G_trial.restrictions.at(geom);
 
             // prepare a buffer to hold the element matrices
-            CPUArrayView<double, 3> K_e(K_elem_buffer.data(), test_restriction.num_elements,
-                                        trial_restriction.nodes_per_elem * trial_restriction.components,
-                                        test_restriction.nodes_per_elem * test_restriction.components);
+            axom::ArrayView<double, 3, detail::host_memory_space> K_e(
+                K_elem_buffer.data(), test_restriction.num_elements,
+                trial_restriction.nodes_per_elem * trial_restriction.components,
+                test_restriction.nodes_per_elem * test_restriction.components);
             detail::zero_out(K_e);
 
             // perform the actual calculations

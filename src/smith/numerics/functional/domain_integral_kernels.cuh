@@ -192,7 +192,8 @@ template <mfem::Geometry::Type g, typename test, typename trial, int Q, typename
           typename solution_type, typename residual_type, typename jacobian_type, typename position_type,
           typename qpt_data_type = void>
 __global__ void eval_cuda_quadrature(const solution_type u, residual_type r,
-                                     GPUArrayView<derivatives_type, 2> qf_derivatives, jacobian_type J, position_type X,
+                                     axom::ArrayView<derivatives_type, 2, detail::device_memory_space> qf_derivatives,
+                                     jacobian_type J, position_type X,
                                      int num_elements, lambda qf, QuadratureData<qpt_data_type> data)
 {
   using test_element = finite_element<g, test>;
@@ -278,7 +279,8 @@ template <mfem::Geometry::Type g, typename test, typename trial, int Q,
           smith::detail::ThreadParallelizationStrategy policy, typename derivatives_type, typename lambda,
           typename qpt_data_type = void>
 void evaluation_kernel_cuda(smith::detail::GPULaunchConfiguration config, const mfem::Vector& U, mfem::Vector& R,
-                            GPUArrayView<derivatives_type, 2> qf_derivatives, const mfem::Vector& J_,
+                            axom::ArrayView<derivatives_type, 2, detail::device_memory_space> qf_derivatives,
+                            const mfem::Vector& J_,
                             const mfem::Vector& X_, int num_elements, lambda qf,
                             std::shared_ptr<QuadratureData<qpt_data_type>> data = NoQData)
 {
@@ -348,7 +350,7 @@ void evaluation_kernel_cuda(smith::detail::GPULaunchConfiguration config, const 
 template <mfem::Geometry::Type g, typename test, typename trial, int Q, typename derivatives_type,
           typename dsolution_type, typename dresidual_type>
 __global__ void gradient_cuda_element(const dsolution_type du, dresidual_type dr,
-                                      GPUArrayView<derivatives_type, 2> qf_derivatives,
+                                      axom::ArrayView<derivatives_type, 2, detail::device_memory_space> qf_derivatives,
                                       const mfem::DeviceTensor<4, const double> J, int num_elements)
 {
   using test_element = finite_element<g, test>;
@@ -425,7 +427,7 @@ __global__ void gradient_cuda_element(const dsolution_type du, dresidual_type dr
 template <mfem::Geometry::Type g, typename test, typename trial, int Q, typename derivatives_type,
           typename dsolution_type, typename dresidual_type>
 __global__ void gradient_cuda_quadrature(const dsolution_type du, dresidual_type dr,
-                                         GPUArrayView<derivatives_type, 2> qf_derivatives,
+                                         axom::ArrayView<derivatives_type, 2, detail::device_memory_space> qf_derivatives,
                                          const mfem::DeviceTensor<4, const double> J, int num_elements)
 {
   using test_element = finite_element<g, test>;
@@ -501,7 +503,8 @@ __global__ void gradient_cuda_quadrature(const dsolution_type du, dresidual_type
 template <mfem::Geometry::Type g, typename test, typename trial, int Q,
           smith::detail::ThreadParallelizationStrategy policy, typename derivatives_type>
 void action_of_gradient_kernel(smith::detail::GPULaunchConfiguration config, const mfem::Vector& dU, mfem::Vector& dR,
-                               GPUArrayView<derivatives_type, 2> qf_derivatives, const mfem::Vector& J_,
+                               axom::ArrayView<derivatives_type, 2, detail::device_memory_space> qf_derivatives,
+                               const mfem::Vector& J_,
                                int num_elements)
 {
   using test_element = finite_element<g, test>;

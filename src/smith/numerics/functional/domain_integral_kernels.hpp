@@ -327,7 +327,8 @@ void action_of_gradient_kernel(const double* dU, double* dR, derivatives_type* q
  * @param[in] num_elements The number of elements in the mesh
  */
 template <mfem::Geometry::Type g, typename test, typename trial, int Q, typename derivatives_type>
-void element_gradient_kernel(ExecArrayView<double, 3, ExecutionSpace::CPU> dK, derivatives_type* qf_derivatives,
+void element_gradient_kernel(axom::ArrayView<double, 3, detail::host_memory_space> dK,
+                             derivatives_type* qf_derivatives,
                              std::size_t num_elements)
 {
   // quantities of interest have no flux term, so we pad the derivative
@@ -389,10 +390,10 @@ std::function<void(const double*, double*)> jacobian_vector_product_kernel(
 }
 
 template <int wrt, int Q, mfem::Geometry::Type geom, typename signature, typename derivative_type>
-std::function<void(ExecArrayView<double, 3, ExecutionSpace::CPU>)> element_gradient_kernel(
+std::function<void(axom::ArrayView<double, 3, detail::host_memory_space>)> element_gradient_kernel(
     signature, std::shared_ptr<derivative_type> qf_derivatives, uint32_t num_elements)
 {
-  return [=](ExecArrayView<double, 3, ExecutionSpace::CPU> K_elem) {
+  return [=](axom::ArrayView<double, 3, detail::host_memory_space> K_elem) {
     using test_space = typename signature::return_type;
     using trial_space = typename std::tuple_element<wrt, typename signature::parameter_types>::type;
     element_gradient_kernel<geom, test_space, trial_space, Q>(K_elem, qf_derivatives.get(), num_elements);
