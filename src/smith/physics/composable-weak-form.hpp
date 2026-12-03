@@ -296,18 +296,192 @@ class ComposableWeakForm : public WeakForm {
     return dJ_du;
   }
 
-  void jvp(const TimeInfo&, ConstFieldPtr, const std::vector<ConstFieldPtr>&,
-           const std::vector<ConstQuadratureFieldPtr>&, ConstFieldPtr, const std::vector<ConstFieldPtr>&,
-           const std::vector<ConstQuadratureFieldPtr>&, DualFieldPtr) const override
+  /// @brief Apply the reduced Jacobian, including the response of the solved auxiliary fields.
+  ///
+  /// Let u collect the primary fields, s the shape displacement, and z the quadrature fields.
+  /// The reduced residual is J(s, u, p_1^*, ..., p_n^*, z), where each auxiliary field satisfies
+  /// C_k(s, u, p_k^*, z) = 0 independently of the other auxiliary fields. First solve these
+  /// constraints at the supplied inputs, then linearize at the resulting auxiliary states.
+  /// For each constraint, its jvp computes the change with the auxiliary field held fixed:
+  ///
+  ///   b_k = (partial_s C_k) delta s + (partial_u C_k) delta u + (partial_z C_k) delta z.
+  ///
+  /// Staying on the constraint surface to first order requires solving
+  ///
+  ///   (partial_{p_k} C_k) delta p_k = -b_k.
+  ///
+  /// A final jvp of the primary weak form applies the chain rule using all the directions:
+  ///
+  ///   delta J = (partial_s J) delta s + (partial_u J) delta u + (partial_z J) delta z
+  ///             + sum_k (partial_{p_k} J) delta p_k.
+  ///
+  /// Each tangent solve assembles the auxiliary self Jacobian at the converged state and uses
+  /// the auxiliary EquationSolver's linearSolver(). Shape and
+  /// quadrature derivatives rely on support in the constituent weak forms.
+  ///
+  /// @param[in] time_info Time and timestep information, held fixed during differentiation.
+  /// @param[in] shape_disp Displacement of the mesh nodes at the linearization point.
+  /// @param[in] fields Primary fields at the linearization point, in their usual input order.
+  /// @param[in] quad_fields Additional fields defined at quadrature points.
+  /// @param[in] v_shape_disp Shape direction; nullptr denotes a zero direction.
+  /// @param[in] v_fields One direction per primary field, in the same space as that field;
+  ///   nullptr entries denote zero directions.
+  /// @param[in] v_quad_fields Quadrature-field directions, forwarded to the constituent jvps.
+  /// @param[out] jvp_reaction Non-null dual field in the primary residual space; its values are overwritten.
+  /// @note Updates the stored auxiliary fields to their solved values, as residual() does.
+  ///   Auxiliary directions are stored separately and remain valid through the primary jvp.
+  /// @throws std::invalid_argument If the primary direction count is incorrect or the output is null.
+  void jvp(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+           const std::vector<ConstQuadratureFieldPtr>& quad_fields, ConstFieldPtr v_shape_disp,
+           const std::vector<ConstFieldPtr>& v_fields, const std::vector<ConstQuadratureFieldPtr>& v_quad_fields,
+           DualFieldPtr jvp_reaction) const override
   {
-    throw std::logic_error("ComposableWeakForm::jvp is not implemented");
+    if (v_fields.size() != fields.size()) {
+      throw std::invalid_argument("ComposableWeakForm: tangent count must match input field count");
+    }
+    if (!jvp_reaction) {
+      throw std::invalid_argument("ComposableWeakForm: jvp output must not be null");
+    }
+
+    // Solve for p_k^* before evaluating any derivatives of the constraints or primary form.
+    solveAuxiliaryFields(time_info, shape_disp, fields, quad_fields);
+
+    // Reserve storage so appending directions cannot invalidate pointers used by the primary jvp.
+    std::vector<FiniteElementState> auxiliary_directions;
+    auxiliary_directions.reserve(NumAuxiliaryFields);
+    auto all_directions = v_fields;
+    all_directions.reserve(fields.size() + NumAuxiliaryFields);
+
+    for (const auto& [aux_field, aux_form, solver, properties] : auxiliary_solves_) {
+      auto auxiliary_inputs = append_aux(fields, aux_field.get());
+
+      // Form b_k with the auxiliary direction set to zero. Include shape and quadrature
+      // directions here so their indirect effects through the constraint enter delta p_k.
+      auto input_directions = v_fields;
+      input_directions.push_back(nullptr);
+      FiniteElementDual rhs(aux_field->space());
+      aux_form->jvp(time_info, shape_disp, auxiliary_inputs, quad_fields, v_shape_disp, input_directions, v_quad_fields,
+                    &rhs);
+      rhs *= -1.0;
+
+      // Re-evaluate partial_{p_k} C_k at p_k^*: the nonlinear solver may have last
+      // assembled a Jacobian at an earlier iterate or converged without assembling one.
+      auto dCp_dp = auxiliaryJacobian(*aux_form, time_info, shape_disp, auxiliary_inputs, quad_fields);
+      SLIC_ERROR_IF(!dCp_dp, "ComposableWeakForm: missing auxiliary self Jacobian");
+      auto& linear_solver = solver->linearSolver();
+      linear_solver.SetOperator(*dCp_dp);
+
+      // Solve partial_{p_k} C_k delta p_k = -b_k without overwriting the solved auxiliary field.
+      auto& auxiliary_direction = auxiliary_directions.emplace_back(aux_field->space());
+      auxiliary_direction = 0.0;
+      linear_solver.Mult(rhs, auxiliary_direction);
+      all_directions.push_back(&auxiliary_direction);
+    }
+
+    // The primary jvp overwrites the output with the direct and auxiliary contributions.
+    primary_weak_form_->jvp(time_info, shape_disp, append_all_aux(fields), quad_fields, v_shape_disp, all_directions,
+                            v_quad_fields, jvp_reaction);
   }
 
-  void vjp(const TimeInfo&, ConstFieldPtr, const std::vector<ConstFieldPtr>&,
-           const std::vector<ConstQuadratureFieldPtr>&, ConstFieldPtr, DualFieldPtr, const std::vector<DualFieldPtr>&,
-           const std::vector<QuadratureFieldPtr>&) const override
+  /// @brief Accumulate the reduced Jacobian transpose applied to a residual-space field.
+  ///
+  /// As in jvp(), let u collect the primary fields, s the shape displacement, and z the
+  /// quadrature fields. First solve each independent constraint C_k(s, u, p_k^*, z) = 0.
+  /// At these auxiliary states, the primary form's vjp supplies the direct sensitivities
+  /// and the auxiliary loads (partial_{p_k} J)^T w, where w is v_field. For each auxiliary
+  /// field, solve the linear adjoint equation
+  ///
+  ///   (partial_{p_k} C_k)^T lambda_k = -(partial_{p_k} J)^T w.
+  ///
+  /// Applying the constraint's vjp with lambda_k then gives the auxiliary contribution.
+  /// For each input x in {s, u, z}, accumulate the total reduced sensitivity:
+  ///
+  ///   g_x += (partial_x J)^T w + sum_k (partial_x C_k)^T lambda_k.
+  ///
+  /// Each adjoint solve assembles the auxiliary self Jacobian at the converged state,
+  /// explicitly transposes it, and passes that matrix to the auxiliary EquationSolver's
+  /// linearSolver(). SetOperator() and Mult() perform this linear solve, including for
+  /// nonsymmetric self Jacobians. Shape and quadrature derivatives rely on support
+  /// in the constituent weak forms.
+  ///
+  /// @param[in] time_info Time and timestep information, held fixed during differentiation.
+  /// @param[in] shape_disp Displacement of the mesh nodes at the linearization point.
+  /// @param[in] fields Primary fields at the linearization point, in their usual input order.
+  /// @param[in] quad_fields Additional fields defined at quadrature points.
+  /// @param[in] v_field Non-null field w in the primary residual's test space.
+  /// @param[in,out] vjp_shape_disp_sensitivity Non-null dual field in the shape-displacement space;
+  ///   add the reduced shape sensitivity to its existing values.
+  /// @param[in,out] vjp_sensitivities One dual field per primary field, in the corresponding space;
+  ///   add the reduced sensitivities to existing values. nullptr entries omit those outputs.
+  /// @param[in,out] vjp_quad_field_sensitivities Quadrature-field sensitivity outputs, forwarded
+  ///   to the constituent vjps for accumulation.
+  /// @note Updates the stored auxiliary fields to their solved values, as residual() does.
+  ///   Adjoint loads and solutions use separate storage. Caller sensitivities retain their initial values
+  ///   and receive the additional contributions from this call.
+  /// @throws std::invalid_argument If the primary sensitivity count is incorrect, v_field is null,
+  ///   or the shape sensitivity output is null.
+  void vjp(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+           const std::vector<ConstQuadratureFieldPtr>& quad_fields, ConstFieldPtr v_field,
+           DualFieldPtr vjp_shape_disp_sensitivity, const std::vector<DualFieldPtr>& vjp_sensitivities,
+           const std::vector<QuadratureFieldPtr>& vjp_quad_field_sensitivities) const override
   {
-    throw std::logic_error("ComposableWeakForm::vjp is not implemented");
+    if (vjp_sensitivities.size() != fields.size()) {
+      throw std::invalid_argument("ComposableWeakForm: sensitivity count must match input field count");
+    }
+    if (!v_field) {
+      throw std::invalid_argument("ComposableWeakForm: vjp input must not be null");
+    }
+    if (!vjp_shape_disp_sensitivity) {
+      throw std::invalid_argument("ComposableWeakForm: vjp shape sensitivity output must not be null");
+    }
+
+    // Solve for p_k^* before evaluating any derivatives of the constraints or primary form.
+    solveAuxiliaryFields(time_info, shape_disp, fields, quad_fields);
+
+    // Reserve storage so pointers to auxiliary loads remain valid through the primary vjp.
+    // Its accumulation semantics require zero initial loads, while caller outputs retain their values.
+    std::vector<FiniteElementDual> auxiliary_loads;
+    auxiliary_loads.reserve(NumAuxiliaryFields);
+    auto all_sensitivities = vjp_sensitivities;
+    all_sensitivities.reserve(fields.size() + NumAuxiliaryFields);
+    for (const auto& [aux_field, aux_form, solver, properties] : auxiliary_solves_) {
+      auto& auxiliary_load = auxiliary_loads.emplace_back(aux_field->space());
+      auxiliary_load = 0.0;
+      all_sensitivities.push_back(&auxiliary_load);
+    }
+
+    // Accumulate direct sensitivities and form every (partial_{p_k} J)^T w in one primary vjp.
+    primary_weak_form_->vjp(time_info, shape_disp, append_all_aux(fields), quad_fields, v_field,
+                            vjp_shape_disp_sensitivity, all_sensitivities, vjp_quad_field_sensitivities);
+
+    for (std::size_t k = 0; k < NumAuxiliaryFields; ++k) {
+      const auto& [aux_field, aux_form, solver, properties] = auxiliary_solves_[k];
+      auto auxiliary_inputs = append_aux(fields, aux_field.get());
+
+      // Re-evaluate partial_{p_k} C_k at p_k^*, then give the linear solver its transpose.
+      // This uses the solver's ordinary forward solve for the adjoint equation.
+      auto dCp_dp = auxiliaryJacobian(*aux_form, time_info, shape_disp, auxiliary_inputs, quad_fields);
+      SLIC_ERROR_IF(!dCp_dp, "ComposableWeakForm: missing auxiliary self Jacobian");
+      HypreMatPtr dCp_dp_transpose(dCp_dp->Transpose());
+      auto& linear_solver = solver->linearSolver();
+      linear_solver.SetOperator(*dCp_dp_transpose);
+
+      // Solve (partial_{p_k} C_k)^T lambda_k = -(partial_{p_k} J)^T w.
+      auto& rhs = auxiliary_loads[k];
+      rhs *= -1.0;
+      FiniteElementState auxiliary_adjoint(aux_field->space());
+      auxiliary_adjoint = 0.0;
+      linear_solver.Mult(rhs, auxiliary_adjoint);
+
+      // Add the indirect primary, shape, and quadrature sensitivities. 
+      // We want vjp to operate on lambda_k only so we pass nullptrs to ignore the adjoint action 
+      // on auxiliary inputs.
+      // accumulation in vjp_sensitivities still happens because the dual fields are shared_ptrs
+      auto input_sensitivities = vjp_sensitivities;
+      input_sensitivities.push_back(nullptr);
+      aux_form->vjp(time_info, shape_disp, auxiliary_inputs, quad_fields, &auxiliary_adjoint,
+                    vjp_shape_disp_sensitivity, input_sensitivities, vjp_quad_field_sensitivities);
+    }
   }
 
  private:
