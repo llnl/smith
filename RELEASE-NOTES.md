@@ -26,6 +26,10 @@ The Smith project release numbers follow [Semantic Versioning](http://semver.org
 
 ### Fixed
 
+- Third-party libraries found through a `<TPL>_DIR` variable (Camp, Umpire, RAJA, Enzyme, STRUMPACK, Axom, Tribol,
+  Adiak, and Caliper) are now only searched for in that directory. Previously, an install in `CMAKE_PREFIX_PATH`
+  or a system path was silently used instead of the given `<TPL>_DIR`.
+
 ## [Version 0.2.0] - Release date 2026-10-15
 
 ### Added
