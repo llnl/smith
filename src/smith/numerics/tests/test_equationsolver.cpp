@@ -234,7 +234,7 @@ TEST(EquationSolverManualConvergence, InjectedManagedSolverSupportsScalarConverg
   EXPECT_LE(residual.Norml2(), 1.0e-2 * eq_solver.nonlinearSolver().GetInitialNorm());
 }
 
-TEST(EquationSolverInput, ParsesFGMRESWithNondefaultKrylovDimension)
+TEST(EquationSolverInput, ConvertsFGMRESInputToLinearSolverOptions)
 {
   auto reader = std::make_unique<axom::inlet::LuaReader>();
   ASSERT_TRUE(reader->parseString(R"(
@@ -255,6 +255,8 @@ TEST(EquationSolverInput, ParsesFGMRESWithNondefaultKrylovDimension)
   EquationSolver::defineInputFileSchema(solver_input);
   ASSERT_TRUE(inlet.verify());
 
+  // This calls Smith's FromInlet<LinearSolverOptions> specialization.
+  // A nondefault Krylov dimension catches an omitted assignment in that conversion.
   const auto options = solver_input["linear"].get<LinearSolverOptions>();
   EXPECT_EQ(options.linear_solver, LinearSolver::FGMRES);
   EXPECT_EQ(options.krylov_dimension, 17);

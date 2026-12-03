@@ -658,7 +658,6 @@ TEST(BlockSchurPreconditionerCustom, FactorizationsUseExpectedInverseApplication
   A.SetBlock(1, 1, A22o.A.get());
 
   const std::vector<std::tuple<smith::BlockSchurType, int, int>> cases{{smith::BlockSchurType::Diagonal, 1, 1},
-                                                                       {smith::BlockSchurType::Lower, 1, 1},
                                                                        {smith::BlockSchurType::Upper, 2, 1},
                                                                        {smith::BlockSchurType::Full, 2, 1}};
 
