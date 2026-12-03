@@ -40,44 +40,13 @@ struct StressDivQFunction {
       const mfem::future::tensor<mfem::real_t, Material::dim, Material::dim>& dX_dxi, mfem::real_t weight,
       typename Parameters::QFunctionInput... params) const
   {
-    if constexpr (Material::dim == 2) {
-      const auto det_j = dX_dxi(0, 0) * dX_dxi(1, 1) - dX_dxi(0, 1) * dX_dxi(1, 0);
-      const auto inv_j00 = dX_dxi(1, 1) / det_j;
-      const auto inv_j01 = -dX_dxi(0, 1) / det_j;
-      const auto inv_j10 = -dX_dxi(1, 0) / det_j;
-      const auto inv_j11 = dX_dxi(0, 0) / det_j;
-
-      mfem::future::tensor<mfem::real_t, Material::dim, Material::dim> du_dX{};
-      du_dX(0, 0) = du_dxi(0, 0) * inv_j00 + du_dxi(0, 1) * inv_j10;
-      du_dX(0, 1) = du_dxi(0, 0) * inv_j01 + du_dxi(0, 1) * inv_j11;
-      du_dX(1, 0) = du_dxi(1, 0) * inv_j00 + du_dxi(1, 1) * inv_j10;
-      du_dX(1, 1) = du_dxi(1, 0) * inv_j01 + du_dxi(1, 1) * inv_j11;
-
-      mfem::future::tensor<mfem::real_t, Material::dim, Material::dim> dv_dX{};
-      dv_dX(0, 0) = dv_dxi(0, 0) * inv_j00 + dv_dxi(0, 1) * inv_j10;
-      dv_dX(0, 1) = dv_dxi(0, 0) * inv_j01 + dv_dxi(0, 1) * inv_j11;
-      dv_dX(1, 0) = dv_dxi(1, 0) * inv_j00 + dv_dxi(1, 1) * inv_j10;
-      dv_dX(1, 1) = dv_dxi(1, 0) * inv_j01 + dv_dxi(1, 1) * inv_j11;
-
-      double dt = 1.0;  // TODO: figure out how to pass this in to the qfunction
-      auto P = mfem::future::get<0>(material.pkStress(dt, du_dX, dv_dX, params...));
-      const auto det_weight = det_j * weight;
-
-      mfem::future::tensor<mfem::real_t, Material::dim, Material::dim> residual{};
-      residual(0, 0) = -(P(0, 0) * det_weight * inv_j00 + P(0, 1) * det_weight * inv_j01);
-      residual(0, 1) = -(P(0, 0) * det_weight * inv_j10 + P(0, 1) * det_weight * inv_j11);
-      residual(1, 0) = -(P(1, 0) * det_weight * inv_j00 + P(1, 1) * det_weight * inv_j01);
-      residual(1, 1) = -(P(1, 0) * det_weight * inv_j10 + P(1, 1) * det_weight * inv_j11);
-      return mfem::future::tuple{residual};
-    } else {
-      auto dxi_dX = mfem::future::inv(dX_dxi);
-      auto du_dX = mfem::future::dot(du_dxi, dxi_dX);
-      auto dv_dX = mfem::future::dot(dv_dxi, dxi_dX);
-      double dt = 1.0;  // TODO: figure out how to pass this in to the qfunction
-      auto P = mfem::future::get<0>(material.pkStress(dt, du_dX, dv_dX, params...));
-      auto JxW = mfem::future::det(dX_dxi) * weight * mfem::future::transpose(dxi_dX);
-      return mfem::future::tuple{-P * JxW};
-    }
+    auto dxi_dX = mfem::future::inv(dX_dxi);
+    auto du_dX = mfem::future::dot(du_dxi, dxi_dX);
+    auto dv_dX = mfem::future::dot(dv_dxi, dxi_dX);
+    double dt = 1.0;  // TODO: figure out how to pass this in to the qfunction
+    auto P = mfem::future::get<0>(material.pkStress(dt, du_dX, dv_dX, params...));
+    auto JxW = mfem::future::det(dX_dxi) * weight * mfem::future::transpose(dxi_dX);
+    return mfem::future::tuple{-P * JxW};
   }
 
   Material material;  ///< the material model to use for computing the stress
@@ -143,30 +112,6 @@ class DfemSolidWeakForm : public DfemWeakForm {
   void setMaterial(const mfem::Array<int>& domain_attributes, const MaterialType& material,
                    const mfem::IntegrationRule& displacement_ir)
   {
-    setMaterialImpl<MaterialType, ParameterTypes...>(
-        domain_attributes, material, displacement_ir,
-        std::index_sequence<DISPLACEMENT, NUM_STATE_VARS + ParameterTypes::index...>{});
-  }
-
-  /**
-   * @brief Set material stress response for residual-only DFEM operators.
-   *
-   * Explicit dynamics examples only evaluate residuals. Registering no derivative IDs avoids instantiating Enzyme
-   * derivative kernels that are not used by those operators.
-   */
-  template <typename MaterialType, typename... ParameterTypes>
-  void setMaterialResidualOnly(const mfem::Array<int>& domain_attributes, const MaterialType& material,
-                               const mfem::IntegrationRule& displacement_ir)
-  {
-    setMaterialImpl<MaterialType, ParameterTypes...>(domain_attributes, material, displacement_ir,
-                                                     std::index_sequence<>{});
-  }
-
- private:
-  template <typename MaterialType, typename... ParameterTypes, typename DerivativeIds>
-  void setMaterialImpl(const mfem::Array<int>& domain_attributes, const MaterialType& material,
-                       const mfem::IntegrationRule& displacement_ir, DerivativeIds derivative_ids)
-  {
     SLIC_ERROR_IF(material.dim != DfemWeakForm::mesh_->mfemParMesh().Dimension(),
                   "Material model dimension does not match mesh dimension.");
     auto stress_div_integral = StressDivQFunction<MaterialType, ParameterTypes...>{.material = material};
@@ -177,7 +122,8 @@ class DfemSolidWeakForm : public DfemWeakForm {
     mfem::future::tuple<mfem::future::Gradient<NUM_STATE_VARS + sizeof...(ParameterTypes)>>
         stress_div_integral_outputs{};
     DfemWeakForm::addBodyIntegral(domain_attributes, stress_div_integral, stress_div_integral_inputs,
-                                  stress_div_integral_outputs, displacement_ir, derivative_ids);
+                                  stress_div_integral_outputs, displacement_ir,
+                                  std::index_sequence<DISPLACEMENT, NUM_STATE_VARS + ParameterTypes::index...>{});
   }
 
  protected:

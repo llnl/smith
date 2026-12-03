@@ -14,8 +14,6 @@
 
 #ifdef SMITH_USE_ENZYME
 
-#include <type_traits>
-
 #include "mfem.hpp"
 
 #include "smith/physics/dfem_weak_form.hpp"
@@ -102,12 +100,13 @@ struct SolidMassBodyIntegral {
   SMITH_HOST_DEVICE auto operator()(mfem::future::tensor<mfem::real_t, SpatialDim, SpatialDim> dX_dxi,
                                     mfem::real_t weight, double rho) const
   {
-    const auto density_weight = rho * mfem::future::det(dX_dxi) * weight;
-    mfem::future::tensor<std::remove_cv_t<decltype(density_weight)>, MassDim> mass{};
+    mfem::future::tensor<mfem::real_t, MassDim> ones{};
     for (int i = 0; i < MassDim; ++i) {
-      mass[i] = density_weight;
+      ones[i] = 1.0;
     }
-    return mfem::future::tuple{mass};
+
+    auto J = mfem::future::det(dX_dxi) * weight;
+    return mfem::future::tuple{rho * ones * J};
   }
 };
 

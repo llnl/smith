@@ -22,7 +22,6 @@ set(physics_headers
     base_physics.hpp
     mesh.hpp
     common.hpp
-    dfem_explicit_dynamics_helpers.hpp
     dfem_mass_weak_form.hpp
     dfem_solid_weak_form.hpp
     dfem_weak_form.hpp
