@@ -171,6 +171,50 @@ struct WeakFormFixture : public testing::Test {
   std::vector<smith::FiniteElementState> param_tangents;
 };
 
+TEST_F(WeakFormFixture, FunctionalEvaluationDoesNotCallLegacyResidual)
+{
+  using WeakFormT =
+      smith::FunctionalWeakForm<dim, VectorSpace, smith::Parameters<VectorSpace, VectorSpace, DensitySpace>>;
+
+  class ResidualCountingWeakForm final : public WeakFormT {
+   public:
+    using WeakFormT::WeakFormT;
+
+    mfem::Vector residual(const smith::TimeInfo& evaluation_time, smith::ConstFieldPtr evaluation_shape,
+                          const std::vector<smith::ConstFieldPtr>& evaluation_fields,
+                          const std::vector<smith::ConstQuadratureFieldPtr>& quadrature_fields = {}) const override
+    {
+      ++residual_calls_;
+      return WeakFormT::residual(evaluation_time, evaluation_shape, evaluation_fields, quadrature_fields);
+    }
+
+    int residualCalls() const { return residual_calls_; }
+
+   private:
+    mutable int residual_calls_ = 0;
+  };
+
+  std::vector<const mfem::ParFiniteElementSpace*> input_spaces{
+      &states[STATE::DISP].space(), &states[STATE::VELO].space(), &params[PAR::DENSITY].space()};
+  auto functional_weak_form = std::make_shared<ResidualCountingWeakForm>("direct_functional_evaluation", mesh,
+                                                                         states[STATE::DISP].space(), input_spaces);
+  functional_weak_form->addBodySource(mesh->entireBodyName(), [](auto /*t_info*/, auto /*x*/, auto displacement,
+                                                                 auto... /*args*/) { return displacement; });
+
+  std::shared_ptr<smith::WeakForm> base_weak_form = functional_weak_form;
+  const auto input_fields = getConstFieldPointers(states, params);
+  auto evaluation = base_weak_form->evaluate(time_info, shape_disp.get(), input_fields);
+
+  EXPECT_EQ(functional_weak_form->residualCalls(), 0);
+  const mfem::Vector retained_residual(evaluation->residual());
+  expectVectorsNear(evaluation->residual(), retained_residual, 0.0);
+  EXPECT_EQ(functional_weak_form->residualCalls(), 0);
+
+  const mfem::Vector direct_residual = base_weak_form->residual(time_info, shape_disp.get(), input_fields);
+  EXPECT_EQ(functional_weak_form->residualCalls(), 1);
+  expectVectorsNear(evaluation->residual(), direct_residual, 1.0e-12);
+}
+
 TEST_F(WeakFormFixture, EvaluationResidualAndJacobiansMatchDirectCalls)
 {
   const auto input_fields = getConstFieldPointers(states, params);

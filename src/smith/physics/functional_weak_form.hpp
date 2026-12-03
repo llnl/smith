@@ -35,6 +35,9 @@ class FunctionalWeakForm;
 template <int spatial_dim, typename OutputSpace, typename... InputSpaces, int... input_indices>
 class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
                          std::integer_sequence<int, input_indices...>> : public WeakForm {
+ private:
+  class FunctionalWeakFormEvaluation;
+
  public:
   using SpacesT = std::vector<const mfem::ParFiniteElementSpace*>;  ///< typedef
 
@@ -317,13 +320,20 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
   }
 
   /// @overload
+  std::unique_ptr<WeakFormEvaluation> evaluate(
+      const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+      const std::vector<ConstQuadratureFieldPtr>& quad_fields = {}) const override
+  {
+    validateFields(fields, "evaluate");
+    return std::make_unique<FunctionalWeakFormEvaluation>(*this, time_info, shape_disp, fields, quad_fields);
+  }
+
+  /// @overload
   mfem::Vector residual(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
                         [[maybe_unused]] const std::vector<ConstQuadratureFieldPtr>& quad_fields = {}) const override
   {
     validateFields(fields, "residual");
-    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
-    auto ret = (*weak_form_)(time_info.time(), *shape_disp, *fields[input_indices]...);
-    return ret;
+    return computeResidual(time_info, shape_disp, fields);
   }
 
   /// @overload
@@ -333,34 +343,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
       [[maybe_unused]] const std::vector<ConstQuadratureFieldPtr>& quad_fields = {}) const override
   {
     validateFields(fields, "jacobian");
-    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
-
-    std::unique_ptr<mfem::HypreParMatrix> J;
-
-    auto addToJ = [&J](double factor, std::unique_ptr<mfem::HypreParMatrix> jac_contrib) {
-      if (J) {
-        SLIC_ERROR_IF(J->N() != jac_contrib->N(),
-                      "Multiple nonzero jacobian weights are being used on inconsistently sized input arguments.");
-        SLIC_ERROR_IF(J->M() != jac_contrib->M(),
-                      "Multiple nonzero jacobian weights are being used on inconsistently sized input arguments.");
-        J->Add(factor, *jac_contrib);
-      } else {
-        J.reset(jac_contrib.release());
-        if (factor != 1.0) (*J) *= factor;
-      }
-    };
-
-    auto jacs = jacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{}, time_info.time(),
-                                  shape_disp, fields);
-
-    for (size_t input_col = 0; input_col < jacobian_weights.size(); ++input_col) {
-      if (jacobian_weights[input_col] != 0.0) {
-        auto K = smith::get<DERIVATIVE>(jacs[input_col](time_info.time(), shape_disp, fields));
-        addToJ(jacobian_weights[input_col], assemble(K));
-      }
-    }
-
-    return J;
+    return computeJacobian(time_info, shape_disp, fields, jacobian_weights);
   }
 
   /// @overload
@@ -371,28 +354,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
            DualFieldPtr jvp_reaction) const override
   {
     validateFields(fields, "jvp");
-    SLIC_ERROR_IF(v_fields.size() != fields.size(),
-                  "Invalid number of field sensitivities relative to the number of fields");
-
-    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
-
-    auto jacs = jacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{}, time_info.time(),
-                                  shape_disp, fields);
-
-    *jvp_reaction = 0.0;
-    if (v_shape_disp != nullptr) {
-      // index 0 in DifferentiateWRT corresponds to shape field
-      auto Kshape = smith::get<DERIVATIVE>(
-          (*weak_form_)(DifferentiateWRT<0>{}, time_info.time(), *shape_disp, *fields[input_indices]...));
-      Kshape.AddMult(*v_shape_disp, *jvp_reaction);
-    }
-
-    for (size_t input_col = 0; input_col < fields.size(); ++input_col) {
-      if (v_fields[input_col] != nullptr) {
-        auto K = smith::get<DERIVATIVE>(jacs[input_col](time_info.time(), shape_disp, fields));
-        K.AddMult(*v_fields[input_col], *jvp_reaction);
-      }
-    }
+    computeJvp(time_info, shape_disp, fields, v_shape_disp, v_fields, jvp_reaction);
   }
 
   /// @overload
@@ -402,27 +364,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
            [[maybe_unused]] const std::vector<QuadratureFieldPtr>& vjp_quad_field_sensitivities) const override
   {
     validateFields(fields, "vjp");
-    SLIC_ERROR_IF(vjp_sensitivities.size() != fields.size(),
-                  "Invalid number of field sensitivities relative to the number of fields");
-
-    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
-
-    auto vecJacs = vectorJacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{},
-                                           time_info.time(), shape_disp, v_field, fields);
-    {
-      auto shape_vjp = smith::get<DERIVATIVE>((*v_dot_weak_form_residual_)(
-          DifferentiateWRT<0>{}, time_info.time(), *shape_disp, *v_field, *fields[input_indices]...));
-      auto shape_vjp_vector = assemble(shape_vjp);
-      *vjp_shape_disp_sensitivity += *shape_vjp_vector;
-    }
-
-    for (size_t input_col = 0; input_col < fields.size(); ++input_col) {
-      if (vjp_sensitivities[input_col] != nullptr) {
-        auto vec_jac = smith::get<DERIVATIVE>(vecJacs[input_col](time_info.time(), shape_disp, v_field, fields));
-        auto vec_jac_mfem_vector = assemble(vec_jac);
-        *vjp_sensitivities[input_col] += *vec_jac_mfem_vector;
-      }
-    }
+    computeVjp(time_info, shape_disp, fields, v_field, vjp_shape_disp_sensitivity, vjp_sensitivities);
   }
 
  protected:
@@ -610,6 +552,151 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
 
   /// @brief functional residual times and arbitrary vector v (same space as residual) evaluator, shape aware
   std::unique_ptr<ShapeAwareFunctional<ShapeDispSpace, double(OutputSpace, InputSpaces...)>> v_dot_weak_form_residual_;
+
+ private:
+  class FunctionalWeakFormEvaluation final : public WeakFormEvaluation {
+   public:
+    FunctionalWeakFormEvaluation(const FunctionalWeakForm& weak_form, const TimeInfo& time_info,
+                                 ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+                                 const std::vector<ConstQuadratureFieldPtr>& quadrature_fields)
+        : weak_form_(weak_form),
+          time_info_(time_info),
+          shape_disp_(shape_disp),
+          fields_(fields),
+          quadrature_fields_(quadrature_fields),
+          residual_(weak_form.computeResidual(time_info, shape_disp, fields))
+    {
+    }
+
+    const mfem::Vector& residual() const override { return residual_; }
+
+    std::unique_ptr<mfem::HypreParMatrix> jacobian(const std::vector<double>& field_weights) const override
+    {
+      return weak_form_.computeJacobian(time_info_, shape_disp_, fields_, field_weights);
+    }
+
+    void jvp(ConstFieldPtr shape_tangent, const std::vector<ConstFieldPtr>& field_tangents,
+             [[maybe_unused]] const std::vector<ConstQuadratureFieldPtr>& quadrature_tangents,
+             DualFieldPtr residual_tangent) const override
+    {
+      weak_form_.computeJvp(time_info_, shape_disp_, fields_, shape_tangent, field_tangents, residual_tangent);
+    }
+
+    void vjp(ConstFieldPtr residual_seed, DualFieldPtr shape_sensitivity,
+             const std::vector<DualFieldPtr>& field_sensitivities,
+             [[maybe_unused]] const std::vector<QuadratureFieldPtr>& quadrature_sensitivities) const override
+    {
+      weak_form_.computeVjp(time_info_, shape_disp_, fields_, residual_seed, shape_sensitivity, field_sensitivities);
+    }
+
+   private:
+    const FunctionalWeakForm& weak_form_;
+    TimeInfo time_info_;
+    ConstFieldPtr shape_disp_;
+    std::vector<ConstFieldPtr> fields_;
+    // The WeakForm interface includes quadrature-field inputs even though FunctionalWeakForm cannot use them yet.
+    [[maybe_unused]] std::vector<ConstQuadratureFieldPtr> quadrature_fields_;
+    mfem::Vector residual_;
+  };
+
+  mfem::Vector computeResidual(const TimeInfo& time_info, ConstFieldPtr shape_disp,
+                               const std::vector<ConstFieldPtr>& fields) const
+  {
+    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
+    auto residual = (*weak_form_)(time_info.time(), *shape_disp, *fields[input_indices]...);
+    return residual;
+  }
+
+  std::unique_ptr<mfem::HypreParMatrix> computeJacobian(const TimeInfo& time_info, ConstFieldPtr shape_disp,
+                                                        const std::vector<ConstFieldPtr>& fields,
+                                                        const std::vector<double>& jacobian_weights) const
+  {
+    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
+
+    std::unique_ptr<mfem::HypreParMatrix> jacobian;
+
+    auto addToJacobian = [&jacobian](double factor, std::unique_ptr<mfem::HypreParMatrix> contribution) {
+      if (jacobian) {
+        SLIC_ERROR_IF(jacobian->N() != contribution->N(),
+                      "Multiple nonzero jacobian weights are being used on inconsistently sized input arguments.");
+        SLIC_ERROR_IF(jacobian->M() != contribution->M(),
+                      "Multiple nonzero jacobian weights are being used on inconsistently sized input arguments.");
+        jacobian->Add(factor, *contribution);
+      } else {
+        jacobian = std::move(contribution);
+        if (factor != 1.0) (*jacobian) *= factor;
+      }
+    };
+
+    auto jacobian_functions = jacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{},
+                                                time_info.time(), shape_disp, fields);
+
+    for (size_t input_col = 0; input_col < jacobian_weights.size(); ++input_col) {
+      if (jacobian_weights[input_col] != 0.0) {
+        auto derivative = smith::get<DERIVATIVE>(jacobian_functions[input_col](time_info.time(), shape_disp, fields));
+        addToJacobian(jacobian_weights[input_col], assemble(derivative));
+      }
+    }
+
+    return jacobian;
+  }
+
+  void computeJvp(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+                  ConstFieldPtr shape_tangent, const std::vector<ConstFieldPtr>& field_tangents,
+                  DualFieldPtr residual_tangent) const
+  {
+    SLIC_ERROR_IF(field_tangents.size() != fields.size(),
+                  "Invalid number of field sensitivities relative to the number of fields");
+
+    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
+
+    auto jacobian_functions = jacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{},
+                                                time_info.time(), shape_disp, fields);
+
+    *residual_tangent = 0.0;
+    if (shape_tangent != nullptr) {
+      // index 0 in DifferentiateWRT corresponds to shape field
+      auto shape_derivative = smith::get<DERIVATIVE>(
+          (*weak_form_)(DifferentiateWRT<0>{}, time_info.time(), *shape_disp, *fields[input_indices]...));
+      shape_derivative.AddMult(*shape_tangent, *residual_tangent);
+    }
+
+    for (size_t input_col = 0; input_col < fields.size(); ++input_col) {
+      if (field_tangents[input_col] != nullptr) {
+        auto derivative = smith::get<DERIVATIVE>(jacobian_functions[input_col](time_info.time(), shape_disp, fields));
+        derivative.AddMult(*field_tangents[input_col], *residual_tangent);
+      }
+    }
+  }
+
+  void computeVjp(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+                  ConstFieldPtr residual_seed, DualFieldPtr shape_sensitivity,
+                  const std::vector<DualFieldPtr>& field_sensitivities) const
+  {
+    SLIC_ERROR_IF(field_sensitivities.size() != fields.size(),
+                  "Invalid number of field sensitivities relative to the number of fields");
+
+    SetCurrentTimeInfoRAII clear_current_time_info_on_exit(current_time_info_, time_info);
+
+    auto vector_jacobian_functions =
+        vectorJacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{}, time_info.time(),
+                                shape_disp, residual_seed, fields);
+    {
+      auto shape_vjp = smith::get<DERIVATIVE>((*v_dot_weak_form_residual_)(
+          DifferentiateWRT<0>{}, time_info.time(), *shape_disp, *residual_seed, *fields[input_indices]...));
+      auto shape_vjp_vector = assemble(shape_vjp);
+      *shape_sensitivity += *shape_vjp_vector;
+    }
+
+    for (size_t input_col = 0; input_col < fields.size(); ++input_col) {
+      if (field_sensitivities[input_col] != nullptr) {
+        auto vector_jacobian = smith::get<DERIVATIVE>(
+            vector_jacobian_functions[input_col](time_info.time(), shape_disp, residual_seed, fields));
+        auto vector_jacobian_mfem_vector = assemble(vector_jacobian);
+        *field_sensitivities[input_col] += *vector_jacobian_mfem_vector;
+      }
+    }
+  }
 };
 
 /// @brief Helper function to construct vector of spaces from an existing vector of FiniteElementState.
