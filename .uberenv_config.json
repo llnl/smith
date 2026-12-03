@@ -4,9 +4,9 @@
 "package_final_phase" : "initconfig",
 "package_source_dir" : "../..",
 "spack_url": "https://github.com/spack/spack.git",
-"spack_commit": "47173cd6afeac2823fd61ade3b639de79d9dabfc",
+"spack_commit": "eb1c975907f4bd476e26da4b795a9d2ed3e53e97",
 "spack_packages_url": "https://github.com/spack/spack-packages.git",
-"spack_packages_commit": "5f87aecc2419fc5184d9d7598a14f5ab348ba4d8",
+"spack_packages_commit": "4c2eb58d543a5ed51b25e1f21be7a5b93dfbf85a",
 "spack_configs_path": "scripts/spack/configs",
 "spack_packages_path": [
   "tribol/scripts/spack/spack_repo/tribol/packages",
