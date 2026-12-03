@@ -112,8 +112,10 @@ struct WeakFormFixture : public testing::Test {
                                  [](auto /*t_info*/, auto /*x*/, auto n, auto... /*args*/) { return 1.0 * n; });
     f_weak_form->addBodySource(mesh->entireBodyName(),
                                [](auto /*t_info*/, auto /*x*/, auto u, auto... /*args*/) { return u; });
-    f_weak_form->addBodySource(mesh->entireBodyName(), [](auto /*t_info*/, auto /*x*/, auto u, auto velocity,
-                                                          auto density) { return density * (u + 0.25 * velocity); });
+    f_weak_form->addBodySource(mesh->entireBodyName(),
+                               [](auto /*t_info*/, auto /*x*/, auto u, auto velocity, auto density_value) {
+                                 return density_value * (u + 0.25 * velocity);
+                               });
     f_weak_form->addBodySource(mesh->entireBodyName(),
                                [](auto /*t_info*/, auto x, auto... /*args*/) { return 0.5 * x; });
 
