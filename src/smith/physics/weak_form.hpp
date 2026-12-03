@@ -32,6 +32,28 @@ using QuadratureField = double;                 ///< This is a placeholder for q
 using QuadratureFieldPtr = double*;             ///< This is a placeholder for quadrature field pointers
 using ConstQuadratureFieldPtr = const double*;  ///< This is a placeholder for const quadrature field pointers
 
+/** @brief Residual and derivative operations retained for one weak-form evaluation point. */
+class WeakFormEvaluation {
+ public:
+  virtual ~WeakFormEvaluation() = default;
+
+  /// @brief Residual evaluated when this object was created.
+  virtual const mfem::Vector& residual() const = 0;
+
+  /** @brief Assemble a weighted sum of residual derivatives with respect to the input fields. */
+  virtual std::unique_ptr<mfem::HypreParMatrix> jacobian(const std::vector<double>& field_weights) const = 0;
+
+  /** @brief Apply the residual derivative to shape, field, and quadrature-field tangents. */
+  virtual void jvp(ConstFieldPtr shape_tangent, const std::vector<ConstFieldPtr>& field_tangents,
+                   const std::vector<ConstQuadratureFieldPtr>& quadrature_tangents,
+                   DualFieldPtr residual_tangent) const = 0;
+
+  /** @brief Apply the transpose residual derivative and add to the requested sensitivities. */
+  virtual void vjp(ConstFieldPtr residual_seed, DualFieldPtr shape_sensitivity,
+                   const std::vector<DualFieldPtr>& field_sensitivities,
+                   const std::vector<QuadratureFieldPtr>& quadrature_sensitivities) const = 0;
+};
+
 /// @brief Abstract WeakForm class
 class WeakForm {
  public:
@@ -42,6 +64,22 @@ class WeakForm {
 
   /// @brief destructor
   virtual ~WeakForm() {}
+
+  /**
+   * @brief Evaluate the residual and retain access to derivatives at the same input fields.
+   *
+   * The weak form, shape displacement, fields, and quadrature fields must outlive the returned evaluation. Input values
+   * must not change while the evaluation is used. The default implementation preserves existing behavior by storing
+   * the residual and forwarding derivative requests to jacobian(), jvp(), and vjp().
+   *
+   * @param time_info time and timestep information copied into the evaluation
+   * @param shape_disp change in model coordinates relative to the initially read mesh
+   * @param fields finite-element input fields
+   * @param quad_fields quadrature input fields
+   */
+  virtual std::unique_ptr<WeakFormEvaluation> evaluate(
+      const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
+      const std::vector<ConstQuadratureFieldPtr>& quad_fields = {}) const;
 
   /** @brief Virtual interface for computing the residual vector of a weak form
    *

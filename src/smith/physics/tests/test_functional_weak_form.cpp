@@ -32,6 +32,14 @@
 
 auto element_shape = mfem::Element::QUADRILATERAL;
 
+void expectVectorsNear(const mfem::Vector& actual, const mfem::Vector& expected, double tolerance)
+{
+  ASSERT_EQ(actual.Size(), expected.Size());
+  mfem::Vector difference(actual);
+  difference -= expected;
+  EXPECT_LE(difference.Norml2(), tolerance);
+}
+
 struct WeakFormFixture : public testing::Test {
   WeakFormFixture() : time_info(time, dt) {}
 
@@ -104,6 +112,8 @@ struct WeakFormFixture : public testing::Test {
                                  [](auto /*t_info*/, auto /*x*/, auto n, auto... /*args*/) { return 1.0 * n; });
     f_weak_form->addBodySource(mesh->entireBodyName(),
                                [](auto /*t_info*/, auto /*x*/, auto u, auto... /*args*/) { return u; });
+    f_weak_form->addBodySource(mesh->entireBodyName(), [](auto /*t_info*/, auto /*x*/, auto u, auto velocity,
+                                                          auto density) { return density * (u + 0.25 * velocity); });
     f_weak_form->addBodySource(mesh->entireBodyName(),
                                [](auto /*t_info*/, auto x, auto... /*args*/) { return 0.5 * x; });
 
@@ -158,6 +168,102 @@ struct WeakFormFixture : public testing::Test {
   std::vector<smith::FiniteElementState> state_tangents;
   std::vector<smith::FiniteElementState> param_tangents;
 };
+
+TEST_F(WeakFormFixture, EvaluationResidualAndJacobiansMatchDirectCalls)
+{
+  const auto input_fields = getConstFieldPointers(states, params);
+  auto evaluation = weak_form->evaluate(time_info, shape_disp.get(), input_fields);
+
+  const mfem::Vector direct_residual = weak_form->residual(time_info, shape_disp.get(), input_fields);
+  expectVectorsNear(evaluation->residual(), direct_residual, 1.0e-12);
+
+  const std::vector<double> state_weights = {1.0, -0.25, 0.0};
+  auto direct_state_jacobian = weak_form->jacobian(time_info, shape_disp.get(), input_fields, state_weights);
+  auto evaluation_state_jacobian = evaluation->jacobian(state_weights);
+
+  mfem::Vector direct_state_action(direct_state_jacobian->Height());
+  mfem::Vector evaluation_state_action(evaluation_state_jacobian->Height());
+  direct_state_jacobian->Mult(state_tangents[DISP], direct_state_action);
+  evaluation_state_jacobian->Mult(state_tangents[DISP], evaluation_state_action);
+  expectVectorsNear(evaluation_state_action, direct_state_action, 1.0e-12);
+
+  const std::vector<double> parameter_weights = {0.0, 0.0, 1.0};
+  auto direct_parameter_jacobian = weak_form->jacobian(time_info, shape_disp.get(), input_fields, parameter_weights);
+  auto evaluation_parameter_jacobian = evaluation->jacobian(parameter_weights);
+
+  mfem::Vector direct_parameter_action(direct_parameter_jacobian->Height());
+  mfem::Vector evaluation_parameter_action(evaluation_parameter_jacobian->Height());
+  direct_parameter_jacobian->Mult(param_tangents[DENSITY], direct_parameter_action);
+  evaluation_parameter_jacobian->Mult(param_tangents[DENSITY], evaluation_parameter_action);
+  expectVectorsNear(evaluation_parameter_action, direct_parameter_action, 1.0e-12);
+  EXPECT_GT(direct_parameter_action.Norml2(), 1.0e-12);
+}
+
+TEST_F(WeakFormFixture, EvaluationJvpMatchesDirectCallAndOverwritesOutput)
+{
+  const auto input_fields = getConstFieldPointers(states, params);
+  const auto field_tangents = getConstFieldPointers(state_tangents, param_tangents);
+  smith::FiniteElementState shape_tangent(shape_disp->space(), "shape_tangent");
+  shape_tangent.setFromFieldFunction([](smith::tensor<double, dim> x) { return 0.1 * x; });
+
+  auto evaluation = weak_form->evaluate(time_info, shape_disp.get(), input_fields);
+
+  smith::FiniteElementDual direct_jvp(states[DISP].space(), "direct_jvp");
+  smith::FiniteElementDual evaluation_jvp(states[DISP].space(), "evaluation_jvp");
+  direct_jvp = 4.0;
+  evaluation_jvp = -3.0;
+
+  weak_form->jvp(time_info, shape_disp.get(), input_fields, {}, &shape_tangent, field_tangents, {}, &direct_jvp);
+  evaluation->jvp(&shape_tangent, field_tangents, {}, &evaluation_jvp);
+  expectVectorsNear(evaluation_jvp, direct_jvp, 1.0e-12);
+
+  std::vector<smith::ConstFieldPtr> parameter_tangent(input_fields.size(), nullptr);
+  parameter_tangent[NUM_STATES] = &param_tangents[DENSITY];
+  direct_jvp = 7.0;
+  evaluation_jvp = -5.0;
+
+  weak_form->jvp(time_info, shape_disp.get(), input_fields, {}, nullptr, parameter_tangent, {}, &direct_jvp);
+  evaluation->jvp(nullptr, parameter_tangent, {}, &evaluation_jvp);
+  expectVectorsNear(evaluation_jvp, direct_jvp, 1.0e-12);
+  EXPECT_GT(direct_jvp.Norml2(), 1.0e-12);
+}
+
+TEST_F(WeakFormFixture, EvaluationVjpMatchesDirectCallAndAccumulatesOutputs)
+{
+  const auto input_fields = getConstFieldPointers(states, params);
+  auto evaluation = weak_form->evaluate(time_info, shape_disp.get(), input_fields);
+
+  smith::FiniteElementState residual_seed(states[DISP].space(), "residual_seed");
+  pseudoRand(residual_seed);
+
+  smith::FiniteElementDual direct_shape_sensitivity(*shape_disp_dual);
+  smith::FiniteElementDual evaluation_shape_sensitivity(*shape_disp_dual);
+  direct_shape_sensitivity = 2.0;
+  evaluation_shape_sensitivity = 2.0;
+
+  auto direct_state_sensitivities = state_duals;
+  auto direct_parameter_sensitivities = param_duals;
+  auto evaluation_state_sensitivities = state_duals;
+  auto evaluation_parameter_sensitivities = param_duals;
+  auto direct_field_sensitivities = getFieldPointers(direct_state_sensitivities, direct_parameter_sensitivities);
+  auto evaluation_field_sensitivities =
+      getFieldPointers(evaluation_state_sensitivities, evaluation_parameter_sensitivities);
+
+  const smith::FiniteElementDual initial_parameter_sensitivity(direct_parameter_sensitivities[DENSITY]);
+
+  weak_form->vjp(time_info, shape_disp.get(), input_fields, {}, &residual_seed, &direct_shape_sensitivity,
+                 direct_field_sensitivities, {});
+  evaluation->vjp(&residual_seed, &evaluation_shape_sensitivity, evaluation_field_sensitivities, {});
+
+  expectVectorsNear(evaluation_shape_sensitivity, direct_shape_sensitivity, 1.0e-12);
+  for (std::size_t i = 0; i < direct_field_sensitivities.size(); ++i) {
+    expectVectorsNear(*evaluation_field_sensitivities[i], *direct_field_sensitivities[i], 1.0e-12);
+  }
+
+  mfem::Vector parameter_change(direct_parameter_sensitivities[DENSITY]);
+  parameter_change -= initial_parameter_sensitivity;
+  EXPECT_GT(parameter_change.Norml2(), 1.0e-12);
+}
 
 TEST_F(WeakFormFixture, VjpConsistency)
 {
