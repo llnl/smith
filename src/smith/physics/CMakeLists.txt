@@ -17,6 +17,7 @@ set(physics_sources
     solid_mechanics_input.cpp
     thermomechanics_input.cpp
     weak_form.cpp
+    explicitly_composed_weak_form.cpp
     )
 
 set(physics_headers
@@ -37,6 +38,7 @@ set(physics_headers
     thermomechanics_input.hpp
     thermomechanics_monolithic.hpp
     weak_form.hpp
+    explicitly_composed_weak_form.hpp
     functional_weak_form.hpp
     scalar_objective.hpp
     functional_objective.hpp
