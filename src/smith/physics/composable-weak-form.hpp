@@ -78,7 +78,6 @@ private:
     // NOTE: we assume no off diagonal entries
     // Checking this is expensive so we trust the user
     mfem::SparseMatrix diag;
-    HYPRE_BigInt* column_map;
     mat.GetDiag(diag);
 
     const auto* row_offsets = diag.HostReadI();
@@ -510,7 +509,8 @@ class ComposableWeakForm : public WeakForm {
     const HYPRE_BigInt first_column = localStart(dCp_du, false);
     mfem::Vector du(dCp_du.Width()), rhs(dCp_dp.Height()), aux_variation(dCp_dp.Width());
     mfem::Vector correction_column(dJ_dp.Height());
-    std::vector<std::vector<std::pair<HYPRE_BigInt, mfem::real_t>>> correction_rows(dJ_dp.Height());
+    std::vector<std::vector<std::pair<HYPRE_BigInt, mfem::real_t>>> correction_rows(
+        static_cast<std::size_t>(dJ_dp.Height()));
 
     // All ranks visit the same columns, including columns owned by other ranks.
     for (HYPRE_BigInt j = 0; j < dCp_du.GetGlobalNumCols(); ++j) {
@@ -528,7 +528,9 @@ class ComposableWeakForm : public WeakForm {
       // Apply the threshold to the final correction, after multiplication by dJ_dp.
       const auto* values = correction_column.HostRead();
       for (int i = 0; i < correction_column.Size(); ++i) {
-        if (std::abs(values[i]) > drop_tolerance) correction_rows[i].emplace_back(j, values[i]);
+        if (std::abs(values[i]) > drop_tolerance) {
+          correction_rows[static_cast<std::size_t>(i)].emplace_back(j, values[i]);
+        }
       }
     }
 
@@ -631,16 +633,17 @@ class ComposableWeakForm : public WeakForm {
       // Map diag and offd entries to RHS columns independently.
       auto make_rhs_mapping = [&J_k](int start, int end, auto global_column) {
         std::vector<std::pair<HYPRE_BigInt, int>> entries;
-        entries.reserve(end - start);
+        const auto num_entries = static_cast<std::size_t>(end - start);
+        entries.reserve(num_entries);
         for (int j = start; j < end; ++j) {
           entries.emplace_back(global_column(j), j - start);
         }
         std::sort(entries.begin(), entries.end());
 
-        std::vector<int> entry_to_rhs(end - start);
+        std::vector<int> entry_to_rhs(num_entries);
         for (const auto& [column, entry] : entries) {
           if (J_k.empty() || J_k.back() != column) J_k.push_back(column);
-          entry_to_rhs[entry] = static_cast<int>(J_k.size() - 1);
+          entry_to_rhs[static_cast<std::size_t>(entry)] = static_cast<int>(J_k.size() - 1);
         }
         return entry_to_rhs;
       };
@@ -657,11 +660,11 @@ class ComposableWeakForm : public WeakForm {
       rhs = 0.0;
       for (int i = istart_ltdof; i < iend_ltdof; ++i) {
         for (int j = diag_rows[i]; j < diag_rows[i + 1]; ++j) {
-          const int rhs_column = diag_to_rhs[j - diag_start];
+          const int rhs_column = diag_to_rhs[static_cast<std::size_t>(j - diag_start)];
           rhs(i - istart_ltdof, rhs_column) += diag_values[j];
         }
         for (int j = offd_rows[i]; j < offd_rows[i + 1]; ++j) {
-          const int rhs_column = offd_to_rhs[j - offd_start];
+          const int rhs_column = offd_to_rhs[static_cast<std::size_t>(j - offd_start)];
           rhs(i - istart_ltdof, rhs_column) += offd_values[j];
         }
       }
