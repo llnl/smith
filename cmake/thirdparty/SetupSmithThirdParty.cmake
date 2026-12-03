@@ -429,7 +429,7 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         endif()
     endif()
 
-    # SLEPc requires ARPACK, but MFEM omits it from its exported link interface.
+    # MFEM omits ARPACK from its exported link interface.
     if(ARPACK_FOUND)
         target_link_libraries(mfem INTERFACE arpack)
     endif()

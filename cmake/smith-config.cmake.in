@@ -209,13 +209,9 @@ if(NOT SMITH_FOUND)
   get_filename_component(SMITH_CMAKE_CONFIG_DIR "${CMAKE_CURRENT_LIST_FILE}" PATH)
   include(${SMITH_CMAKE_CONFIG_DIR}/BLTSetupTargets.cmake)
 
-  # SLEPc requires ARPACK, but MFEM omits it from its exported link interface.
+  # MFEM omits ARPACK from its exported link interface.
   if(SMITH_USE_ARPACK)
-    foreach(_target mfem)
-      if(TARGET ${_target})
-        target_link_libraries(${_target} INTERFACE arpack)
-      endif()
-    endforeach()
+    target_link_libraries(mfem INTERFACE arpack)
   endif()
 
   include(${SMITH_CMAKE_CONFIG_DIR}/smith-targets.cmake)
