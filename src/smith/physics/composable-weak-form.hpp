@@ -1,3 +1,9 @@
+// Copyright (c) Lawrence Livermore National Security, LLC and
+// other Smith Project Developers. See the top-level LICENSE file for
+// details.
+//
+// SPDX-License-Identifier: (BSD-3-Clause)
+
 #pragma once
 
 #include <algorithm>
@@ -24,26 +30,42 @@
 namespace smith {
 
 namespace composable {
+
+/// @brief properties of the eliminated auxiliary variables in a ComposableWeakForm
+/// that change algorithm selection
 struct auxiliary_equation_properties {
+  /// The jacobian of the auxiliary constraint with respect to the auxiliary variable
+  /// has a structure of independent diagonal blocks, that can be separately inverted
   bool independent_block_diagonal = false;
+
+  /// The solve for the auxiliary variable is a matrix free solve
   bool matrix_free_solve = false;
-  // Reuse available auxiliary precomputed data until explicitly reset.
+
+  /// Reuse available auxiliary precomputed data until explicitly reset.
   bool skip_recomputation = false;
+
+  /// The jacobian of the auxiliary constraint with respect to the auxiliary variable
+  /// is symmetric (uses Cholesky instead of LU)
   bool symmetric = false;
-  // Absolute entry threshold for the general Jacobian correction.
+
+  /// Absolute entry threshold for the general Jacobian correction.
   double jacobian_drop_tolerance = 1.0e-10;
 };
 
+/// @brief Factoriations of independent dense blocks of a matrix
 class BlockInverses {
-public:
+ public:
+  /// @brief the offsets for the starting index of each block and a sentinel one past the end
   mfem::Array<int> block_offsets;
-private:
+
+ private:
   mfem::Array<int> factor_offsets;
   mfem::Vector factor_data;
   mfem::Array<int> pivot_data;
   bool symmetric = false;
 
  public:
+  /// @brief a variant of all the supported factorization types
   using Factorization = std::variant<mfem::LUFactors, mfem::CholeskyFactors>;
 
   /// @brief default constructor: empty
@@ -51,8 +73,10 @@ private:
 
   /// @brief construct the element inverses for a finite element space
   /// of a sparse matrix that has block independent structure
-  /// @param symmetric Use Cholesky; blocks must be symmetric positive definite.
-  BlockInverses(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat, bool symmetric) : symmetric{symmetric}
+  /// @param offsets the starting index of each block and a sentinel index one past the end
+  /// @param mat the matrix to store block inverses of for diagonal blocks following offsets
+  /// @param symm Symmetric: use Cholesky; blocks must be symmetric positive definite.
+  BlockInverses(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat, bool symm) : symmetric{symm}
   {
     computeFactorization(offsets, mat);
   }
@@ -60,10 +84,9 @@ private:
   /// @brief Replace the stored factors, retaining the LU/Cholesky choice.
   void computeFactorization(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat)
   {
-    SLIC_ERROR_IF(offsets.Size() == 0 || offsets[0] != 0 || offsets.Last() != mat.Height() || mat.Height() != mat.Width() ||
-        mat.GetGlobalNumRows() != mat.GetGlobalNumCols(),
-     "BlockInverses: offsets must partition a square matrix"
-    );
+    SLIC_ERROR_IF(offsets.Size() == 0 || offsets[0] != 0 || offsets.Last() != mat.Height() ||
+                      mat.Height() != mat.Width() || mat.GetGlobalNumRows() != mat.GetGlobalNumCols(),
+                  "BlockInverses: offsets must partition a square matrix");
     block_offsets = offsets;
     factor_offsets.SetSize(offsets.Size());
     factor_offsets[0] = 0;
@@ -108,18 +131,17 @@ private:
         mfem::LUFactors factorization{factor_data.GetData() + factor_offset, pivot_data.GetData() + pivot_offset};
         success = factorization.Factor(n);
       }
-      SLIC_ERROR_IF( not success, "BlockInverses: factorization failed on block " + std::to_string(iblock));
+      SLIC_ERROR_IF(not success, "BlockInverses: factorization failed on block " + std::to_string(iblock));
     }
   }
 
-  // @brief get the factorization of the given block
-  // @param block index the index of the block to get a factorization for
-  // @return a non-owning factorization and the size of the block
+  /// @brief get the factorization of the given block
+  /// @param block_index the index of the block to get a factorization for
+  /// @return a non-owning factorization and the size of the block
   [[nodiscard]]
   std::pair<Factorization, int> getFactorization(int block_index)
   {
-    SLIC_ERROR_IF(block_index < 0 || block_index + 1 >= block_offsets.Size(),
-      "BlockInverses: invalid block index");
+    SLIC_ERROR_IF(block_index < 0 || block_index + 1 >= block_offsets.Size(), "BlockInverses: invalid block index");
     int factor_offset = factor_offsets[block_index];
     int block_start = block_offsets[block_index];
     int block_end = block_offsets[block_index + 1];
@@ -133,7 +155,6 @@ private:
           n};
     }
   }
-
 };
 }  // namespace composable
 
@@ -144,31 +165,38 @@ private:
 template <std::size_t NumAuxiliaryFields>
 class ComposableWeakForm : public WeakForm {
  public:
-  // shared pointer for a field (the finite element state)
+  /// shared pointer for a field (the finite element state)
   using FieldPtr = std::shared_ptr<FiniteElementState>;
 
-  // The primary weak form takes auxiliary variables that get eliminated internally
-  // Contains:
-  // A field as a mutable unknown and initial guess for auxiliary solve
-  // A weak form for the constraint that enforces the auxiliary variable connection
-  // to primary variables
-  // A solver that can solve the constraint
-  // Properties to inform optimization
+  /// The primary weak form takes auxiliary variables that get eliminated internally
+  /// Contains:
+  /// A field as a mutable unknown and initial guess for auxiliary solve
+  /// A weak form for the constraint that enforces the auxiliary variable connection
+  /// to primary variables
+  /// A solver that can solve the constraint
+  /// Properties to inform optimization
   using AuxiliarySolve = std::tuple<FieldPtr, std::shared_ptr<WeakForm>, std::shared_ptr<EquationSolver>,
                                     composable::auxiliary_equation_properties>;
 
-  // Array of all the auxiliary solves
+  /// Array of all the auxiliary solves
   using AuxiliarySolves = std::array<AuxiliarySolve, NumAuxiliaryFields>;
 
-  // helper precomputed data that can aid auxiliary solves and gradients
+  /// helper precomputed data that can aid auxiliary solves and gradients
   using AuxiliarySolveHelper = std::variant<std::monostate, composable::BlockInverses>;
 
  protected:
-
+  /// a unique pointer to a hypre matrix
   using HypreMatPtr = std::unique_ptr<mfem::HypreParMatrix>;
 
+  /// The primary weak form in the form that takes both primary and auxiliary variables
+  /// e.g. J(u, v, p) where p gets eliminated by C_p
   std::shared_ptr<WeakForm> primary_weak_form_;
+
+  /// Array of Auxiliary fields: a weak form that is a constraint to eliminate the field,
+  /// a solver for the field, and some properties
   AuxiliarySolves auxiliary_solves_;
+
+  /// Precomputed data for each auxiliary field like local inverses
   mutable std::array<AuxiliarySolveHelper, NumAuxiliaryFields> aux_precomputed_data_;
 
  public:
@@ -212,12 +240,12 @@ class ComposableWeakForm : public WeakForm {
       const std::vector<double>& field_argument_tangents,
       const std::vector<ConstQuadratureFieldPtr>& quad_fields = {}) const override
   {
-    // For a given auxiliary field p we effectively have the following block matrix 
+    // For a given auxiliary field p we effectively have the following block matrix
     //
     // | ∂_u J     ∂_p J   |
     // | ∂_u C_p   ∂_p C_p |
     //
-    // This results in a Schur correction of 
+    // This results in a Schur correction of
     // ∂_u J - ∂_p J (∂_p C_p)^-1 ∂_u C_p
 
     if (field_argument_tangents.size() != fields.size()) {
@@ -234,7 +262,7 @@ class ComposableWeakForm : public WeakForm {
     primary_tangents.resize(all_fields.size(), 0.0);
     auto dJ_du = primary_weak_form_->jacobian(time_info, shape_disp, all_fields, primary_tangents, quad_fields);
 
-    // if all all tangents are 0, the primary jacobian will give a 0 matrix 
+    // if all all tangents are 0, the primary jacobian will give a 0 matrix
     // replicate that behavior
     bool has_tangent = false;
     for (double tangent : field_argument_tangents) has_tangent |= tangent != 0.0;
@@ -247,8 +275,8 @@ class ComposableWeakForm : public WeakForm {
       auto auxiliary_inputs = append_aux(fields, aux_field.get());
 
       mfem::Array<int> block_offsets;
-      const bool use_blocks = properties.independent_block_diagonal &&
-                              elementBlockOffsets(aux_field->space(), block_offsets);
+      const bool use_blocks =
+          properties.independent_block_diagonal && elementBlockOffsets(aux_field->space(), block_offsets);
       auto& precomputed_data = aux_precomputed_data_[k];
       const bool reuse_factors = use_blocks && properties.skip_recomputation &&
                                  std::holds_alternative<composable::BlockInverses>(precomputed_data);
@@ -263,18 +291,16 @@ class ComposableWeakForm : public WeakForm {
       // Compute ∂_u C_p
       auto input_tangents = field_argument_tangents;
       input_tangents.push_back(0.0);
-      auto dCp_du= aux_form->jacobian(time_info, shape_disp, auxiliary_inputs, input_tangents, quad_fields);
+      auto dCp_du = aux_form->jacobian(time_info, shape_disp, auxiliary_inputs, input_tangents, quad_fields);
       // Compute ∂_p J
       std::vector<double> auxiliary_tangents(all_fields.size(), 0.0);
       auxiliary_tangents[fields.size() + k] = 1.0;
-      auto dJ_dp=
-          primary_weak_form_->jacobian(time_info, shape_disp, all_fields, auxiliary_tangents, quad_fields);
+      auto dJ_dp = primary_weak_form_->jacobian(time_info, shape_disp, all_fields, auxiliary_tangents, quad_fields);
 
       // error check the remaining jacobian computations returned something
-      SLIC_ERROR_IF(!dJ_dp|| !dCp_du,
-        "ComposableWeakForm: missing auxiliary Jacobian");
+      SLIC_ERROR_IF(!dJ_dp || !dCp_du, "ComposableWeakForm: missing auxiliary Jacobian");
 
-      // form the Shur Complement contribution 
+      // form the Shur Complement contribution
       std::unique_ptr<mfem::HypreParMatrix> correction;
       if (use_blocks) {
         // Factor C_p once per element when needed and solve the columns touching it.
@@ -472,8 +498,8 @@ class ComposableWeakForm : public WeakForm {
       auxiliary_adjoint = 0.0;
       linear_solver.Mult(rhs, auxiliary_adjoint);
 
-      // Add the indirect primary, shape, and quadrature sensitivities. 
-      // We want vjp to operate on lambda_k only so we pass nullptrs to ignore the adjoint action 
+      // Add the indirect primary, shape, and quadrature sensitivities.
+      // We want vjp to operate on lambda_k only so we pass nullptrs to ignore the adjoint action
       // on auxiliary inputs.
       // accumulation in vjp_sensitivities still happens because the dual fields are shared_ptrs
       auto input_sensitivities = vjp_sensitivities;
@@ -494,15 +520,12 @@ class ComposableWeakForm : public WeakForm {
 
   /// @brief form the Schur correction for a given auxiliary field using
   /// one forward solve per global input column.
-  static HypreMatPtr generalCorrection(const mfem::HypreParMatrix& dCp_dp,
-                                       const mfem::HypreParMatrix& dCp_du,
-                                       const mfem::HypreParMatrix& dJ_dp,
-                                       EquationSolver& solver,
-                                       double drop_tolerance)
+  static HypreMatPtr generalCorrection(const mfem::HypreParMatrix& dCp_dp, const mfem::HypreParMatrix& dCp_du,
+                                       const mfem::HypreParMatrix& dJ_dp, EquationSolver& solver, double drop_tolerance)
   {
     // check contracts
     SLIC_ERROR_IF(!std::isfinite(drop_tolerance) or drop_tolerance < 0.0,
-                 "General Jacobian correction requires a finite, nonnegative drop tolerance.");
+                  "General Jacobian correction requires a finite, nonnegative drop tolerance.");
 
     auto& linear_solver = solver.linearSolver();
     linear_solver.SetOperator(dCp_dp);
@@ -550,10 +573,10 @@ class ComposableWeakForm : public WeakForm {
     }
 
     // The CSR constructor copies the arrays and the residual/input field partitions.
-    return std::make_unique<mfem::HypreParMatrix>(
-        dCp_du.GetComm(), dJ_dp.Height(), dJ_dp.GetGlobalNumRows(), dCp_du.GetGlobalNumCols(),
-        correction_row_offsets.data(), correction_columns.data(), correction_values.data(),
-        dJ_dp.GetRowStarts(), dCp_du.GetColStarts());
+    return std::make_unique<mfem::HypreParMatrix>(dCp_du.GetComm(), dJ_dp.Height(), dJ_dp.GetGlobalNumRows(),
+                                                  dCp_du.GetGlobalNumCols(), correction_row_offsets.data(),
+                                                  correction_columns.data(), correction_values.data(),
+                                                  dJ_dp.GetRowStarts(), dCp_du.GetColStarts());
   }
 
   // A contiguous, element-local true-DOF layout allows direct block extraction.
@@ -579,21 +602,19 @@ class ComposableWeakForm : public WeakForm {
     return all_valid != 0;
   }
 
-  /// @brief form the Schur correction for a given auxiliary field when 
+  /// @brief form the Schur correction for a given auxiliary field when
   /// the jacobian of the auxiliary constraint with respect to the auxiliary variable
   /// (∂_p C_p) has independent diagonal blocks.
   static HypreMatPtr blockCorrection(const mfem::ParFiniteElementSpace& aux_pfes,
-                                     composable::BlockInverses& dCp_dp_factors,
-                                     const mfem::HypreParMatrix& dCp_du,
+                                     composable::BlockInverses& dCp_dp_factors, const mfem::HypreParMatrix& dCp_du,
                                      const mfem::HypreParMatrix& dJ_dp)
   {
-
     // check contracts
     SLIC_ERROR_IF(aux_pfes.GetParMesh()->Nonconforming(),
-                "Element independent auxiliary field requires a conforming mesh.");
-    SLIC_ERROR_IF((aux_pfes.GetVDim() != 1 and aux_pfes.GetOrdering() != mfem::Ordering::byVDIM)
-                  or dynamic_cast<const mfem::L2_FECollection *>(aux_pfes.FEColl()) == nullptr,
-                "Element independent auxiliary field requires contiguous dofs.");
+                  "Element independent auxiliary field requires a conforming mesh.");
+    SLIC_ERROR_IF((aux_pfes.GetVDim() != 1 and aux_pfes.GetOrdering() != mfem::Ordering::byVDIM) or
+                      dynamic_cast<const mfem::L2_FECollection*>(aux_pfes.FEColl()) == nullptr,
+                  "Element independent auxiliary field requires contiguous dofs.");
 
     mfem::SparseMatrix diag, offd;
     HYPRE_BigInt* offd_column_map;
@@ -613,16 +634,14 @@ class ComposableWeakForm : public WeakForm {
     std::vector<HYPRE_BigInt> aux_columns;
     std::vector<mfem::real_t> aux_values;
 
-    for(int b = 0; b < offsets.Size() - 1; ++b) {
-      // block indices 
+    for (int b = 0; b < offsets.Size() - 1; ++b) {
+      // block indices
       // Factorization offsets already index local true DOFs; the end is exclusive.
       const int istart_ltdof = offsets[b];
       const int iend_ltdof = offsets[b + 1];
 
       auto [D_factor, n] = dCp_dp_factors.getFactorization(b);
-      SLIC_ERROR_IF(n != iend_ltdof - istart_ltdof,
-          "Factorization size does not match the element tdof blocks");
-
+      SLIC_ERROR_IF(n != iend_ltdof - istart_ltdof, "Factorization size does not match the element tdof blocks");
 
       // J_k contains the global columns with stored entries in this block's rows, including explicit zeros.
       std::vector<HYPRE_BigInt> J_k;
@@ -648,11 +667,11 @@ class ComposableWeakForm : public WeakForm {
         return entry_to_rhs;
       };
 
-      auto diag_to_rhs = make_rhs_mapping(diag_start, diag_rows[iend_ltdof],
-                                         [&](int j) { return first_column + diag_columns[j]; });
+      auto diag_to_rhs =
+          make_rhs_mapping(diag_start, diag_rows[iend_ltdof], [&](int j) { return first_column + diag_columns[j]; });
       // Remote columns are disjoint from the local columns already in J_k.
-      auto offd_to_rhs = make_rhs_mapping(offd_start, offd_rows[iend_ltdof],
-                                         [&](int j) { return offd_column_map[offd_columns[j]]; });
+      auto offd_to_rhs =
+          make_rhs_mapping(offd_start, offd_rows[iend_ltdof], [&](int j) { return offd_column_map[offd_columns[j]]; });
 
       // get a dense RHS from dCp_du
       // Rows follow the block's local true DOFs; columns follow J_k.
@@ -672,9 +691,8 @@ class ComposableWeakForm : public WeakForm {
       // solve (dCp_dp)^-1 dCp_du using the factorization
       mfem::DenseMatrix DinvR(rhs);
       if (DinvR.Width() > 0) {
-        std::visit([&](const auto& factorization) {
-          factorization.Solve(n, DinvR.Width(), DinvR.HostReadWrite());
-        }, D_factor);
+        std::visit([&](const auto& factorization) { factorization.Solve(n, DinvR.Width(), DinvR.HostReadWrite()); },
+                   D_factor);
       }
 
       // delta q = -(dCp_dp)^-1 dCp_du delta u. Retain every entry in I_k x J_k,
@@ -693,9 +711,8 @@ class ComposableWeakForm : public WeakForm {
 
     // The CSR constructor copies the arrays and the input field partitions.
     auto aux_variation_mat = std::make_unique<mfem::HypreParMatrix>(
-        dCp_du.GetComm(), dCp_du.Height(), dCp_du.GetGlobalNumRows(), dCp_du.GetGlobalNumCols(),
-        aux_row_offsets.data(), aux_columns.data(), aux_values.data(),
-        dCp_du.GetRowStarts(), dCp_du.GetColStarts());
+        dCp_du.GetComm(), dCp_du.Height(), dCp_du.GetGlobalNumRows(), dCp_du.GetGlobalNumCols(), aux_row_offsets.data(),
+        aux_columns.data(), aux_values.data(), dCp_du.GetRowStarts(), dCp_du.GetColStarts());
 
     // Own the product's partitions so it outlives aux_variation_mat.
     return HypreMatPtr(mfem::ParMult(&dJ_dp, aux_variation_mat.get(), true));

@@ -3,14 +3,13 @@
 // details.
 //
 // SPDX-License-Identifier: (BSD-3-Clause)
-// 
-// 
+//
+//
 // @file test_composable_weak_form.cpp
 // @brief Manufactured-solution DG diffusion test for auxiliary-field elimination.
 // For reference see:
-// Unified Analysis of Discontinuous Galerkin Methods for Elliptic Problems Arnold et al. 
+// Unified Analysis of Discontinuous Galerkin Methods for Elliptic Problems Arnold et al.
 // 2002 Siam J. Numerical Analysis Vol. 39, No. 5, pp. 1749-1779
-
 
 #include <array>
 #include <cmath>
@@ -94,7 +93,7 @@ std::shared_ptr<smith::ComposableWeakForm<1>> makeDiffusionForm(const std::share
   primary->addInteriorBoundaryIntegral(mesh->internalBoundaryName(),
                                        [penalty](const smith::TimeInfo&, auto X, auto u_face, auto flux_face) {
                                          auto [u1, u2] = u_face;
-                                         auto [flux1, flux2] = flux_face; // Note: this comes from the sigma variable
+                                         auto [flux1, flux2] = flux_face;  // Note: this comes from the sigma variable
                                          auto n = smith::normalize(smith::cross(smith::get<smith::DERIVATIVE>(X)));
                                          // Interior penalty numerical flux
                                          auto normal_flux = smith::dot(0.5 * (flux1 + flux2), n) - penalty * (u1 - u2);
