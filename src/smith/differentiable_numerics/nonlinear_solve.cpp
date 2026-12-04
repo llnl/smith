@@ -8,24 +8,6 @@
 
 namespace smith {
 
-/// @brief apply boundary conditions
-void applyBoundaryConditions(double time, const smith::BoundaryConditionManager* bc_manager,
-                             const smith::FEFieldPtr& prescribed_field, smith::FEFieldPtr& primal_field)
-{
-  if (!bc_manager) {
-    return;
-  }
-
-  for (const auto& bc : bc_manager->essentials()) {
-    if (bc.hasCoefficient()) {
-      bc.setDofs(*primal_field, time);
-    } else {
-      SLIC_ERROR_IF(!prescribed_field, "A prescribed field is required for boundary conditions without coefficients");
-      bc.setDofs(*prescribed_field, *primal_field);
-    }
-  }
-}
-
 std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals,
                                     const std::vector<std::vector<size_t>> block_indices, const FieldState& shape_disp,
                                     const std::vector<std::vector<FieldState>>& states,
@@ -48,22 +30,11 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
     SLIC_ERROR_IF(num_rows_ != block_indices[r].size(), "All block index rows must have the same number of columns");
   }
 
-  // Locate the parameter and true DOFs supplying field-prescribed boundary values for each applicable row. Cache
-  // them for reconstructing the runtime fields and transferring sensitivities in the forward and reverse passes.
+  // Locate the parameter supplying field-prescribed boundary values for each applicable row. Cache its per-row index
+  // for reconstructing the runtime fields and transferring sensitivities in the forward and reverse passes.
   std::vector<std::optional<size_t>> prescribed_field_indices(num_rows_);
-  std::vector<mfem::Array<int>> prescribed_field_true_dofs(num_rows_);
   for (size_t row = 0; row < num_rows_; ++row) {
-    if (!bc_managers[row]) continue;
-    bool uses_prescribed_field = false;
-    for (const auto& bc : bc_managers[row]->essentials()) {
-      if (!bc.hasCoefficient()) {
-        uses_prescribed_field = true;
-        prescribed_field_true_dofs[row].Append(bc.getTrueDofList());
-      }
-    }
-    if (!uses_prescribed_field) continue;
-    prescribed_field_true_dofs[row].Sort();
-    prescribed_field_true_dofs[row].Unique();
+    if (!bc_managers[row] || !bc_managers[row]->hasPrescribedFieldBoundaryConditions()) continue;
 
     const auto& prescribed_field_name = bc_managers[row]->prescribedFieldName();
     SLIC_ERROR_IF(!prescribed_field_name,
@@ -162,7 +133,8 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
 
     for (size_t row_i = 0; row_i < num_rows; ++row_i) {
       FEFieldPtr primal_field_row_i = diagonal_fields[row_i];
-      applyBoundaryConditions(time_info.time(), bc_managers[row_i], prescribed_fields[row_i], primal_field_row_i);
+      if (bc_managers[row_i]) bc_managers[row_i]->applyBoundaryConditions(
+          time_info.time(), prescribed_fields[row_i], *primal_field_row_i);
     }
 
     for (size_t row_i = 0; row_i < num_rows; ++row_i) {
@@ -184,7 +156,8 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       for (size_t row_i = 0; row_i < num_rows; ++row_i) {
         FEFieldPtr primal_field_row_i = diagonal_fields[row_i];
         *primal_field_row_i = *unknowns[row_i];
-        applyBoundaryConditions(time_info.time(), bc_managers[row_i], prescribed_fields[row_i], primal_field_row_i);
+        if (bc_managers[row_i]) bc_managers[row_i]->applyBoundaryConditions(
+            time_info.time(), prescribed_fields[row_i], *primal_field_row_i);
       }
       for (size_t row_i = 0; row_i < num_rows; ++row_i) {
         residuals[row_i] = residual_evals[row_i]->residual(time_info, shape_disp_ptr.get(),
@@ -204,7 +177,8 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       for (size_t row_i = 0; row_i < num_rows; ++row_i) {
         FEFieldPtr primal_field_row_i = diagonal_fields[row_i];
         *primal_field_row_i = *unknowns[row_i];
-        applyBoundaryConditions(time_info.time(), bc_managers[row_i], prescribed_fields[row_i], primal_field_row_i);
+        if (bc_managers[row_i]) bc_managers[row_i]->applyBoundaryConditions(
+            time_info.time(), prescribed_fields[row_i], *primal_field_row_i);
       }
 
       for (size_t row_i = 0; row_i < num_rows; ++row_i) {
@@ -308,7 +282,8 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
     // Need to double check for time-dependent boundary conditions
     for (size_t row_i = 0; row_i < num_rows; ++row_i) {
       FEFieldPtr primal_field_row_i = diagonal_fields[row_i];
-      applyBoundaryConditions(time_info.time(), bc_managers[row_i], prescribed_fields[row_i], primal_field_row_i);
+      if (bc_managers[row_i]) bc_managers[row_i]->applyBoundaryConditions(
+          time_info.time(), prescribed_fields[row_i], *primal_field_row_i);
     }
 
     solver->clearMemory();
@@ -339,7 +314,7 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       primal_field_sensitivities[row_i] = std::make_shared<FiniteElementDual>(
           diagonal_fields[row_i]->space(), diagonal_fields[row_i]->name() + "_prescribed_bc_sensitivity");
       *primal_field_sensitivities[row_i] = 0.0;
-      for (int dof : prescribed_field_true_dofs[row_i]) {
+      for (int dof : bc_managers[row_i]->prescribedFieldTrueDofs()) {
         (*primal_field_sensitivities[row_i])[dof] = (*s_dual[row_i])[dof];
       }
     }
@@ -427,7 +402,7 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
       if (!prescribed_field_indices[row_i]) continue;
       FEDualPtr prescribed_field_sensitivity =
           field_sensitivities[row_i][num_state_inputs[row_i] + *prescribed_field_indices[row_i]];
-      for (int dof : prescribed_field_true_dofs[row_i]) {
+      for (int dof : bc_managers[row_i]->prescribedFieldTrueDofs()) {
         (*prescribed_field_sensitivity)[dof] += (*primal_field_sensitivities[row_i])[dof];
       }
     }

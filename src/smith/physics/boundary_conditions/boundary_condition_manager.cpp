@@ -77,18 +77,44 @@ void BoundaryConditionManager::addEssentialByTrueDofs(const mfem::Array<int>& tr
   all_dofs_valid_ = false;
 }
 
+void BoundaryConditionManager::applyBoundaryConditions(double time,
+                                                       const std::shared_ptr<FiniteElementState>& prescribed_field,
+                                                       mfem::Vector& field) const
+{
+  for (const auto& bc : ess_bdr_) {
+    if (bc.hasCoefficient()) {
+      bc.setDofs(field, time);
+    }
+  }
+
+  for (const auto& bc : ess_bdr_) {
+    if (!bc.hasCoefficient()) {
+      SLIC_ERROR_IF(!prescribed_field, "A prescribed field is required for boundary conditions without coefficients");
+      bc.setDofs(*prescribed_field, field);
+    }
+  }
+}
+
 void BoundaryConditionManager::updateAllDofs() const
 {
   all_true_dofs_.DeleteAll();
   all_local_dofs_.DeleteAll();
+  prescribed_field_true_dofs_.DeleteAll();
+  has_prescribed_field_bcs_ = false;
   for (const auto& bc : ess_bdr_) {
     all_true_dofs_.Append(bc.getTrueDofList());
     all_local_dofs_.Append(bc.getLocalDofList());
+    if (!bc.hasCoefficient()) {
+      has_prescribed_field_bcs_ = true;
+      prescribed_field_true_dofs_.Append(bc.getTrueDofList());
+    }
   }
   all_true_dofs_.Sort();
   all_local_dofs_.Sort();
+  prescribed_field_true_dofs_.Sort();
   all_true_dofs_.Unique();
   all_local_dofs_.Unique();
+  prescribed_field_true_dofs_.Unique();
   all_dofs_valid_ = true;
 }
 

@@ -79,6 +79,40 @@ class BoundaryConditionManager {
   /// @brief Return the name of the field supplying prescribed values, if one has been registered.
   const std::optional<std::string>& prescribedFieldName() const { return prescribed_field_name_; }
 
+  /// @brief Whether any essential boundary condition takes values from the registered prescribed field.
+  bool hasPrescribedFieldBoundaryConditions() const
+  {
+    if (!all_dofs_valid_) {
+      updateAllDofs();
+    }
+    return has_prescribed_field_bcs_;
+  }
+
+  /**
+   * @brief Return true DOFs whose values come from the registered prescribed field
+   * @return A const reference to the list of true DOF indices, without duplicates and sorted
+   */
+  const mfem::Array<int>& prescribedFieldTrueDofs() const
+  {
+    if (!all_dofs_valid_) {
+      updateAllDofs();
+    }
+    return prescribed_field_true_dofs_;
+  }
+
+  /**
+   * @brief Apply all essential boundary conditions to a field
+   *
+   * Coefficient-valued conditions are applied first in registration order, followed by prescribed-field conditions
+   * in registration order. Consequently, prescribed fields take precedence on overlapping DOFs.
+   *
+   * @param[in] time Time at which coefficient-valued conditions are evaluated
+   * @param[in] prescribed_field Field supplying values to coefficient-free conditions, or null when there are none
+   * @param[inout] field Field whose essential DOFs are set
+   */
+  void applyBoundaryConditions(double time, const std::shared_ptr<FiniteElementState>& prescribed_field,
+                               mfem::Vector& field) const;
+
   /**
    * @ brief Set a list of true degrees of feedom from a vector coefficient
    *
@@ -174,6 +208,16 @@ class BoundaryConditionManager {
    * to all registered essential BCs
    */
   mutable mfem::Array<int> all_local_dofs_;
+
+  /**
+   * @brief The true DOF indices supplied by the registered prescribed field
+   */
+  mutable mfem::Array<int> prescribed_field_true_dofs_;
+
+  /**
+   * @brief Whether any essential boundary condition uses the registered prescribed field
+   */
+  mutable bool has_prescribed_field_bcs_ = false;
 
   /**
    * @brief Whether the set of stored total DOFs is valid
