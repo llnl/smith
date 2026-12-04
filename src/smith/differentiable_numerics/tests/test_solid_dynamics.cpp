@@ -246,9 +246,24 @@ TEST(PrescribedFieldBoundaryConditions, MixedSolidDisplacementSources)
                                                      });
   EXPECT_LT(computeL2Error(*displacement.get(), exact_displacement), 1.0e-10);
 
-  // Verify sensitivities through both the vector-valued BC on the left and the component-only BC on the right.
+  // Verify that sensitivity is restricted to the vector-valued BC on the left and the component-only BC on the right.
   auto objective = 0.5 * innerProduct(displacement, displacement);
   gretl::set_as_objective(objective);
+  objective.data_store().back_prop();
+
+  const auto& prescribed_dofs = solid_system->disp_bc->getBoundaryConditionManager().prescribedFieldTrueDofs();
+  mfem::Array<int> prescribed_marker(prescribed_displacement.get()->Size());
+  mfem::FiniteElementSpace::ListToMarker(prescribed_dofs, prescribed_displacement.get()->Size(), prescribed_marker);
+  const auto prescribed_sensitivity = prescribed_displacement.get_dual();
+  double prescribed_sensitivity_norm_squared = 0.0;
+  for (int dof = 0; dof < prescribed_displacement.get()->Size(); ++dof) {
+    if (prescribed_marker[dof] != 0) {
+      prescribed_sensitivity_norm_squared += (*prescribed_sensitivity)[dof] * (*prescribed_sensitivity)[dof];
+    } else {
+      EXPECT_NEAR((*prescribed_sensitivity)[dof], 0.0, 1.0e-12);
+    }
+  }
+  EXPECT_GT(prescribed_sensitivity_norm_squared, 0.0);
   EXPECT_GT(checkGradWrt(objective, prescribed_displacement, 1.0e-4, 4, true), 0.9);
 
   StateManager::reset();

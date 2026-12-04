@@ -1,5 +1,8 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <cmath>
+
 #include "smith/infrastructure/application_manager.hpp"
 #include "smith/numerics/equation_solver.hpp"
 #include "smith/numerics/solver_config.hpp"
@@ -12,6 +15,8 @@
 #include "smith/smith_config.hpp"
 #include "smith/differentiable_numerics/nonlinear_block_solver.hpp"
 #include "smith/differentiable_numerics/nonlinear_solve.hpp"
+#include "smith/differentiable_numerics/dirichlet_boundary_conditions.hpp"
+#include "smith/differentiable_numerics/differentiable_test_utils.hpp"
 #include "smith/differentiable_numerics/paraview_writer.hpp"
 #include "smith/numerics/block_preconditioner.hpp"
 
@@ -98,6 +103,70 @@ class MeshFixture : public testing::Test {
 };
 
 class BlockPreconditionerTest : public MeshFixture, public ::testing::WithParamInterface<BlockTestParams> {};
+
+TEST(PrescribedFieldBoundaryConditions, CoupledBlockSensitivityIncludesOffDiagonalResiduals)
+{
+  axom::sidre::DataStore datastore;
+  StateManager::reset();
+  StateManager::initialize(datastore, "coupled_prescribed_field_bcs");
+
+  auto mesh = std::make_shared<Mesh>(mfem::Mesh::MakeCartesian2D(4, 4, mfem::Element::QUADRILATERAL, true, 1.0, 1.0),
+                                     "coupled_prescribed_field_mesh");
+  mesh->addDomainOfBoundaryElements("left", [](std::vector<vec2> nodes, int) {
+    return std::all_of(nodes.begin(), nodes.end(), [](const vec2& node) { return std::abs(node[0]) < 1.0e-12; });
+  });
+  mesh->addDomainOfBoundaryElements("right", [](std::vector<vec2> nodes, int) {
+    return std::all_of(nodes.begin(), nodes.end(), [](const vec2& node) { return std::abs(node[0] - 1.0) < 1.0e-12; });
+  });
+
+  auto graph = std::make_shared<gretl::DataStore>(std::make_unique<gretl::WangCheckpointStrategy>(100));
+  auto shape_disp = createFieldState(*graph, ShapeDispSpace{}, "coupled_shape_displacement", mesh->tag());
+  auto field_u = createFieldState(*graph, Space{}, "field_u", mesh->tag());
+  auto field_v = createFieldState(*graph, Space{}, "field_v", mesh->tag());
+  auto unused_parameter = createFieldState(*graph, Space{}, "unused_parameter", mesh->tag());
+  auto prescribed_u = createFieldState(*graph, Space{}, "prescribed_u", mesh->tag());
+  // Keep the prescribed field out of slot zero to exercise name-based parameter lookup.
+  const std::vector<FieldState> params{unused_parameter, prescribed_u};
+
+  using CoupledWeakForm = FunctionalWeakForm<2, Space, Parameters<Space, Space, Space, Space>>;
+  CoupledWeakForm form_u("field_u_equation", mesh, space(field_u),
+                         spaces({field_u, field_v, unused_parameter, prescribed_u}));
+  CoupledWeakForm form_v("field_v_equation", mesh, space(field_v),
+                         spaces({field_u, field_v, unused_parameter, prescribed_u}));
+  form_u.addBodyIntegral(mesh->entireBodyName(), [](auto, auto, auto u, auto v, auto, auto) {
+    return smith::tuple{get<VALUE>(u) - get<VALUE>(v), get<DERIVATIVE>(u)};
+  });
+  form_v.addBodyIntegral(mesh->entireBodyName(), [](auto, auto, auto u, auto v, auto, auto) {
+    return smith::tuple{get<VALUE>(v) - get<VALUE>(u), get<DERIVATIVE>(v)};
+  });
+
+  mfem::FunctionCoefficient prescribed_value([](const mfem::Vector& X) { return 1.0 + 0.25 * X[1]; });
+  prescribed_u.get()->project(prescribed_value, mesh->domain("right"));
+
+  DirichletBoundaryConditions u_bcs(*mesh, space(field_u));
+  u_bcs.setFixedScalarBCs<2>(mesh->domain("left"));
+  u_bcs.registerPrescribedField(prescribed_u);
+  u_bcs.setScalarBCsFromPrescribedField(mesh->domain("right"));
+  DirichletBoundaryConditions v_bcs(*mesh, space(field_v));
+  v_bcs.setFixedScalarBCs<2>(mesh->domain("left"));
+
+  LinearSolverOptions linear_options{.linear_solver = LinearSolver::SuperLU};
+  NonlinearSolverOptions nonlinear_options{
+      .nonlin_solver = NonlinearSolver::Newton, .relative_tol = 1.0e-12, .absolute_tol = 1.0e-12};
+  auto solver = buildNonlinearBlockSolver(nonlinear_options, linear_options, *mesh);
+
+  const std::vector<FieldState> states{field_u, field_v};
+  auto solutions = block_solve({&form_u, &form_v}, {{0, 1}, {0, 1}}, shape_disp, {states, states}, {params, params},
+                               TimeInfo(0.0, 1.0), solver.get(),
+                               {&u_bcs.getBoundaryConditionManager(), &v_bcs.getBoundaryConditionManager()});
+
+  // Loading v forces the prescribed-u sensitivity to pass through the off-diagonal coupling.
+  auto objective = 0.5 * innerProduct(solutions[1], solutions[1]);
+  gretl::set_as_objective(objective);
+  EXPECT_GT(checkGradWrt(objective, prescribed_u, 1.0e-4, 4, true), 0.9);
+
+  StateManager::reset();
+}
 
 TEST_P(BlockPreconditionerTest, BlockSolve)
 {
