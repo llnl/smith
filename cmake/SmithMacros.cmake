@@ -306,9 +306,11 @@ macro(smith_find_package)
     endif()
     smith_assert_is_directory(DIR_VARIABLE ${_sfp_DIR_VARIABLE})
 
-    # find_package caches the found config file directory in <NAME>_DIR and reuses it
-    # without searching. Clear it if it points outside of the given directory, e.g.
-    # when DIR_VARIABLE was changed in an existing build directory.
+    # Reconfiguring with CAMP_DIR=/opt/camp-B may leave CMake's cached
+    # camp_DIR=/opt/camp-A/lib/cmake/camp from an earlier build.
+    # find_package would use that old path, even with NO_DEFAULT_PATH.
+    # Clear the cached path if it is not inside the current CAMP_DIR
+    # (or the corresponding directory for another package).
     if(${_sfp_NAME}_DIR AND NOT "${_sfp_NAME}_DIR" STREQUAL "${_sfp_DIR_VARIABLE}")
         get_filename_component(_sfp_given_dir "${${_sfp_DIR_VARIABLE}}" REALPATH)
         get_filename_component(_sfp_cached_dir "${${_sfp_NAME}_DIR}" REALPATH)
@@ -327,7 +329,8 @@ macro(smith_find_package)
 
     find_package(${_sfp_NAME} ${_sfp_find_args})
 
-    if(NOT TARGET ${_sfp_TARGET})
+    # A target may already exist even when this search found no package.
+    if(NOT ${_sfp_NAME}_FOUND OR NOT TARGET ${_sfp_TARGET})
         message(FATAL_ERROR "${_sfp_PROJECT_NAME} was not found in the given ${_sfp_DIR_VARIABLE}: "
                             "${${_sfp_DIR_VARIABLE}}\n"
                             "Only the given directory is searched. Installs in system paths or "
