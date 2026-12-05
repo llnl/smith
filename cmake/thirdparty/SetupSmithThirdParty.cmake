@@ -287,7 +287,6 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
             set(MFEM_USE_SUPERLU ON CACHE BOOL "")
         endif()
         if(STRUMPACK_DIR)
-            smith_assert_is_directory(DIR_VARIABLE STRUMPACK_DIR)
             set(MFEM_USE_STRUMPACK ON CACHE BOOL "")
             # Since we manually find strumpack before MFEM, we must manually find hip-related packages
             if (SMITH_ENABLE_HIP)
@@ -297,12 +296,11 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
                 find_package(hipsparse REQUIRED)
                 find_package(rocthrust REQUIRED)
             endif()
-            find_dependency(strumpack CONFIG
-                            NO_DEFAULT_PATH
-                            PATHS "${STRUMPACK_DIR}"
-                                  "${STRUMPACK_DIR}/lib/cmake/STRUMPACK"
-                                  "${STRUMPACK_DIR}/lib64/cmake/STRUMPACK")
-            set(STRUMPACK_FOUND TRUE)
+            smith_find_package(NAME          strumpack
+                               PROJECT_NAME  STRUMPACK
+                               TARGET        STRUMPACK::strumpack
+                               DIR_VARIABLE  STRUMPACK_DIR
+                               PATH_SUFFIXES lib/cmake/STRUMPACK lib64/cmake/STRUMPACK)
             set(STRUMPACK_REQUIRED_PACKAGES "MPI" "MPI_Fortran" "ParMETIS" "METIS"
                 "ScaLAPACK" CACHE STRING
                 "Additional packages required by STRUMPACK.")
