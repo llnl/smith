@@ -274,6 +274,85 @@ endmacro(smith_assert_find_succeeded)
 
 
 ##------------------------------------------------------------------------------
+## smith_find_package(NAME          <package name given to find_package>
+##                    PROJECT_NAME  <project name used in messages>
+##                    TARGET        <expected target>
+##                    DIR_VARIABLE  <variable that holds the prefix>
+##                    [PATH_SUFFIXES <suffix>...])
+##
+## Finds a package's CMake config file, searching only the directory held in
+## DIR_VARIABLE (NO_DEFAULT_PATH). Packages in the generic find_package search
+## paths (e.g. <NAME>_ROOT, CMAKE_PREFIX_PATH, and system paths) are never used,
+## since Smith is tightly coupled to the versions of its third-party libraries.
+##
+## Sets <NAME in upper case>_FOUND on success.
+##
+## Fails with a helpful message when DIR_VARIABLE is not set, is not a
+## directory, or does not contain the package.
+##------------------------------------------------------------------------------
+macro(smith_find_package)
+
+    set(options)
+    set(singleValueArgs NAME PROJECT_NAME TARGET DIR_VARIABLE)
+    set(multiValueArgs PATH_SUFFIXES)
+
+    # Parse the arguments to the macro
+    # Note: Use a unique prefix since this macro calls other macros that use 'arg'
+    cmake_parse_arguments(_sfp
+         "${options}" "${singleValueArgs}" "${multiValueArgs}" ${ARGN})
+
+    if(NOT ${_sfp_DIR_VARIABLE})
+        message(FATAL_ERROR "${_sfp_DIR_VARIABLE} is required.")
+    endif()
+    smith_assert_is_directory(DIR_VARIABLE ${_sfp_DIR_VARIABLE})
+
+    # Reconfiguring with CAMP_DIR=/opt/camp-B may leave CMake's cached
+    # camp_DIR=/opt/camp-A/lib/cmake/camp from an earlier build.
+    # find_package would use that old path, even with NO_DEFAULT_PATH.
+    # Clear the cached path if it is not inside the current CAMP_DIR
+    # (or the corresponding directory for another package).
+    if(${_sfp_NAME}_DIR AND NOT "${_sfp_NAME}_DIR" STREQUAL "${_sfp_DIR_VARIABLE}")
+        get_filename_component(_sfp_given_dir "${${_sfp_DIR_VARIABLE}}" REALPATH)
+        get_filename_component(_sfp_cached_dir "${${_sfp_NAME}_DIR}" REALPATH)
+        string(FIND "${_sfp_cached_dir}/" "${_sfp_given_dir}/" _sfp_pos)
+        if(NOT _sfp_pos EQUAL 0)
+            message(STATUS "Ignoring cached ${_sfp_NAME}_DIR outside of ${_sfp_DIR_VARIABLE}: ${${_sfp_NAME}_DIR}")
+            unset(${_sfp_NAME}_DIR CACHE)
+            unset(${_sfp_NAME}_DIR)
+        endif()
+    endif()
+
+    set(_sfp_find_args CONFIG NO_DEFAULT_PATH PATHS "${${_sfp_DIR_VARIABLE}}")
+    if(_sfp_PATH_SUFFIXES)
+        list(APPEND _sfp_find_args PATH_SUFFIXES ${_sfp_PATH_SUFFIXES})
+    endif()
+
+    find_package(${_sfp_NAME} ${_sfp_find_args})
+
+    # A target may already exist even when this search found no package.
+    if(NOT ${_sfp_NAME}_FOUND OR NOT TARGET ${_sfp_TARGET})
+        message(FATAL_ERROR "${_sfp_PROJECT_NAME} was not found in the given ${_sfp_DIR_VARIABLE}: "
+                            "${${_sfp_DIR_VARIABLE}}\n"
+                            "Only the given directory is searched. Installs in system paths or "
+                            "CMAKE_PREFIX_PATH are not used.")
+    endif()
+    smith_assert_find_succeeded(PROJECT_NAME ${_sfp_PROJECT_NAME}
+                                TARGET       ${_sfp_TARGET}
+                                DIR_VARIABLE ${_sfp_DIR_VARIABLE})
+    message(STATUS "${_sfp_PROJECT_NAME} support is ON")
+    string(TOUPPER ${_sfp_NAME} _sfp_upper_name)
+    set(${_sfp_upper_name}_FOUND TRUE)
+
+    unset(_sfp_cached_dir)
+    unset(_sfp_find_args)
+    unset(_sfp_given_dir)
+    unset(_sfp_pos)
+    unset(_sfp_upper_name)
+
+endmacro(smith_find_package)
+
+
+##------------------------------------------------------------------------------
 ## smith_convert_to_native_escaped_file_path( path output )
 ##
 ## This macro converts a cmake path to a platform specific string literal
