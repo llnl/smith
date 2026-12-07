@@ -395,6 +395,9 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     }
     // Check that the chosen variational force (-G^T p) agrees with Smith's
     // native signed force on a separated, deliberately noncomplementary point.
+    u = 0.0;
+    u.Add(-opts_.initial_gap, opening_direction_);
+
     if (!prepare(u)) return false;
     Vector p(GetDimx()), signed_p(mortar_.numPressureDofs()), expected(dimufull_);
     p = 1.0;
@@ -691,7 +694,7 @@ int main(int argc, char** argv)
 
   const auto real_range = axom::CLI::Range(std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max());
 
-  app.add_option("--refinements", opts.refinements, "Serial refinements")->check(axom::CLI::Range(0, 5));
+  app.add_option("--refinements", opts.refinements, "Serial refinements")->check(axom::CLI::Range(0, 3));
 
   app.add_option("--displacement", opts.displacement, "Vertical prescribed displacement of upper block")
       ->check(real_range);
