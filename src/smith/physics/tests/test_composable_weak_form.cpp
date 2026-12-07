@@ -19,6 +19,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 #include <numbers>
 
@@ -38,6 +39,74 @@
 #include "smith/physics/state/state_manager.hpp"
 
 namespace {
+
+/// @brief check the BlockInverses class by creating a tridiagonal positive-definite system 
+/// computing b = Ax^*
+/// solving Ax = b
+/// and comparing x to x^*
+///
+/// @param symmetric whether or not to generate a symmetric matrix
+void checkBlockFactorization(bool symmetric)
+{
+  mfem::Array<int> offsets{0, 2, 5, 6};
+  mfem::SparseMatrix local_matrix(offsets.Last());
+  for (int b = 0; b + 1 < offsets.Size(); ++b) {
+    const int start = offsets[b];
+    const int n = offsets[b + 1] - start;
+    for (int i = 0; i < n; ++i) {
+      local_matrix.Set(start + i, start + i, n + 2.0);
+      if (i + 1 < n) {
+        local_matrix.Set(start + i, start + i + 1, 0.5);
+        // The nonsymmetric blocks require row pivoting.
+        local_matrix.Set(start + i + 1, start + i, symmetric ? 0.5 : 2.0 * (n + 2.0));
+      }
+    }
+  }
+  local_matrix.Finalize();
+  HYPRE_BigInt partition[2]{0, offsets.Last()};
+  mfem::HypreParMatrix matrix(MPI_COMM_SELF, offsets.Last(), partition, &local_matrix);
+  smith::composable::BlockInverses inverses(offsets, matrix, symmetric);
+
+  for (int pass = 0; pass < 2; ++pass) {
+    SCOPED_TRACE(pass);
+    if (pass != 0) {
+      matrix *= 2.0;
+      inverses.computeFactorization(offsets, matrix);
+    }
+    mfem::SparseMatrix diag;
+    matrix.GetDiag(diag);
+    const auto& entries = std::as_const(diag);
+    for (int b = 0; b + 1 < offsets.Size(); ++b) {
+      SCOPED_TRACE(b);
+      const int start = offsets[b];
+      auto [factorization, n] = inverses.getFactorization(b);
+      ASSERT_EQ(n, offsets[b + 1] - start);
+      const bool expect_cholesky = symmetric && !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+      EXPECT_EQ(std::holds_alternative<mfem::CholeskyFactors>(factorization), expect_cholesky);
+
+      // Solve two RHS columns with known solutions using the host factor views.
+      mfem::DenseMatrix rhs(n, 2);
+      rhs = 0.0;
+      for (int j = 0; j < rhs.Width(); ++j) {
+        for (int i = 0; i < n; ++i) {
+          for (int k = 0; k < n; ++k) {
+            rhs(i, j) += entries(start + i, start + k) * (k + 2.0 * j + 1.0);
+          }
+        }
+      }
+      std::visit([&](const auto& factor) { factor.Solve(n, rhs.Width(), rhs.HostReadWrite()); }, factorization);
+      for (int j = 0; j < rhs.Width(); ++j) {
+        for (int i = 0; i < n; ++i) {
+          EXPECT_NEAR(rhs(i, j), i + 2.0 * j + 1.0, 1.0e-12);
+        }
+      }
+    }
+  }
+}
+
+TEST(BlockInverses, VariableSizeLUBlocks) { checkBlockFactorization(false); }
+
+TEST(BlockInverses, SymmetricBlocks) { checkBlockFactorization(true); }
 
 constexpr int dimension = 2;
 constexpr double pi = std::numbers::pi;

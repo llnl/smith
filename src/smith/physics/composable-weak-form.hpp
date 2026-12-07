@@ -26,6 +26,7 @@
 #include "smith/physics/state/finite_element_dual.hpp"
 #include "smith/physics/state/finite_element_state.hpp"
 #include "mfem.hpp"
+#include "mfem/linalg/kernels.hpp"
 
 namespace smith {
 
@@ -45,7 +46,7 @@ struct auxiliary_equation_properties {
   bool skip_recomputation = false;
 
   /// The jacobian of the auxiliary constraint with respect to the auxiliary variable
-  /// is symmetric (uses Cholesky instead of LU)
+  /// is symmetric (uses Cholesky on the CPU and LU on device backends)
   bool symmetric = false;
 
   /// Absolute entry threshold for the general Jacobian correction.
@@ -63,6 +64,7 @@ class BlockInverses {
   mfem::Vector factor_data;
   mfem::Array<int> pivot_data;
   bool symmetric = false;
+  bool use_cholesky = false;
 
  public:
   /// @brief a variant of all the supported factorization types
@@ -75,63 +77,92 @@ class BlockInverses {
   /// of a sparse matrix that has block independent structure
   /// @param offsets the starting index of each block and a sentinel index one past the end
   /// @param mat the matrix to store block inverses of for diagonal blocks following offsets
-  /// @param symm Symmetric: use Cholesky; blocks must be symmetric positive definite.
+  /// @param symm Symmetric positive definite blocks: use Cholesky on the CPU, LU on device backends.
   BlockInverses(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat, bool symm) : symmetric{symm}
   {
     computeFactorization(offsets, mat);
   }
 
-  /// @brief Replace the stored factors, retaining the LU/Cholesky choice.
+  /// @brief Replace the stored factors, retaining the symmetry setting.
   void computeFactorization(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat)
   {
     SLIC_ERROR_IF(offsets.Size() == 0 || offsets[0] != 0 || offsets.Last() != mat.Height() ||
                       mat.Height() != mat.Width() || mat.GetGlobalNumRows() != mat.GetGlobalNumCols(),
                   "BlockInverses: offsets must partition a square matrix");
+    // compute the offsets for the factorization data
     block_offsets = offsets;
     factor_offsets.SetSize(offsets.Size());
-    factor_offsets[0] = 0;
+    auto* host_factor_offsets = factor_offsets.HostWrite();
+    host_factor_offsets[0] = 0;
     for (int b = 0; b + 1 < offsets.Size(); ++b) {
       const int n = offsets[b + 1] - offsets[b];
       SLIC_ERROR_IF(n <= 0, "BlockInverses: block sizes must be positive");
-      factor_offsets[b + 1] = factor_offsets[b] + n * n;
+      host_factor_offsets[b + 1] = host_factor_offsets[b] + n * n;
     }
     factor_data.SetSize(factor_offsets.Last());
-    pivot_data.SetSize(symmetric ? 0 : offsets.Last());
+
+    // Use cholesky decomposition for symmetric cpu matrices
+    // There is only an LU gpu kernel
+    use_cholesky = symmetric && !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
+    pivot_data.SetSize(use_cholesky ? 0 : offsets.Last());
+    const int num_blocks = block_offsets.Size() - 1;
+    if (num_blocks == 0) return;
 
     // NOTE: we assume no off diagonal entries
     // Checking this is expensive so we trust the user
-    mfem::SparseMatrix diag;
-    mat.GetDiag(diag);
-
-    const auto* row_offsets = diag.HostReadI();
-    const auto* columns = diag.HostReadJ();
-    const auto* values = diag.HostReadData();
-    for (int iblock = 0; iblock < block_offsets.Size() - 1; ++iblock) {
-      int factor_offset = factor_offsets[iblock];
-      int block_start = block_offsets[iblock];
-      int block_end = block_offsets[iblock + 1];
-      int pivot_offset = block_start;
-      int n = block_end - block_start;
-
-      mfem::DenseMatrix block(factor_data.GetData() + factor_offset, n, n);
-      block = 0.0;
+    // Read the CSR arrays directly to avoid GetDiag's host-only SparseMatrix view.
+    const auto& column_memory = mat.GetDiagMemoryJ();
+    const auto& value_memory = mat.GetDiagMemoryData();
+    const auto* row_offsets = mfem::Read(mat.GetDiagMemoryI(), mat.Height() + 1);
+    const auto* columns = mfem::Read(column_memory, column_memory.Capacity());
+    const auto* values = mfem::Read(value_memory, value_memory.Capacity());
+    const auto* device_block_offsets = block_offsets.Read();
+    const auto* device_factor_offsets = factor_offsets.Read();
+    auto* factors = factor_data.Write();
+    mfem::forall(num_blocks, [=] MFEM_HOST_DEVICE(int b) {
+      const int block_start = device_block_offsets[b];
+      const int block_end = device_block_offsets[b + 1];
+      const int n = block_end - block_start;
+      auto* block = factors + device_factor_offsets[b];
+      for (int j = 0; j < n * n; ++j) block[j] = 0.0;
 
       for (int i = block_start; i < block_end; ++i) {
-        for (int k = row_offsets[i]; k < row_offsets[i + 1]; ++k) {
-          block(i - block_start, columns[k] - block_start) = values[k];
+        for (auto k = row_offsets[i]; k < row_offsets[i + 1]; ++k) {
+          block[(i - block_start) + n * (columns[k] - block_start)] = values[k];
         }
       }
+    });
 
-      // factorize the block
-      bool success;
-      if (symmetric) {
-        mfem::CholeskyFactors factorization{factor_data.GetData() + factor_offset};
-        success = factorization.Factor(n);
-      } else {
-        mfem::LUFactors factorization{factor_data.GetData() + factor_offset, pivot_data.GetData() + pivot_offset};
-        success = factorization.Factor(n);
+    if (use_cholesky) {
+      auto* host_factors = factor_data.HostReadWrite();
+      const auto* host_block_offsets = block_offsets.HostRead();
+      for (int b = 0; b < num_blocks; ++b) {
+        const int n = host_block_offsets[b + 1] - host_block_offsets[b];
+        mfem::CholeskyFactors factorization{host_factors + host_factor_offsets[b]};
+        const bool success = factorization.Factor(n);
+        SLIC_ERROR_IF(not success, "BlockInverses: factorization failed on block " + std::to_string(b));
       }
-      SLIC_ERROR_IF(not success, "BlockInverses: factorization failed on block " + std::to_string(iblock));
+    } else {
+
+      // Factor each block independently, allowing different block sizes.
+      auto* pivots = pivot_data.Write();
+      mfem::Array<int> success(num_blocks);
+      auto* block_success = success.Write();
+      mfem::forall(num_blocks, [=] MFEM_HOST_DEVICE(int b) {
+        const int pivot_offset = device_block_offsets[b];
+        const int n = device_block_offsets[b + 1] - pivot_offset;
+        block_success[b] = mfem::kernels::LUFactor(factors + device_factor_offsets[b], n, pivots + pivot_offset);
+      });
+
+      // check factoraization was successful
+      const auto* host_success = success.HostRead();
+      for (int b = 0; b < num_blocks; ++b) {
+        SLIC_ERROR_IF(not host_success[b], "BlockInverses: factorization failed on block " + std::to_string(b));
+      }
+
+      // The factor views and their solves currently access mutable host pointers.
+      factor_data.HostReadWrite();
+      pivot_data.HostReadWrite();
     }
   }
 
@@ -142,12 +173,13 @@ class BlockInverses {
   std::pair<Factorization, int> getFactorization(int block_index)
   {
     SLIC_ERROR_IF(block_index < 0 || block_index + 1 >= block_offsets.Size(), "BlockInverses: invalid block index");
-    int factor_offset = factor_offsets[block_index];
-    int block_start = block_offsets[block_index];
-    int block_end = block_offsets[block_index + 1];
+    int factor_offset = factor_offsets.HostRead()[block_index];
+    const auto* host_block_offsets = block_offsets.HostRead();
+    int block_start = host_block_offsets[block_index];
+    int block_end = host_block_offsets[block_index + 1];
     int pivot_offset = block_start;
     int n = block_end - block_start;
-    if (symmetric) {
+    if (use_cholesky) {
       return {Factorization{mfem::CholeskyFactors{factor_data.GetData() + factor_offset}}, n};
     } else {
       return {
