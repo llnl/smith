@@ -94,7 +94,7 @@ stages:
 .failure_notification_workflow:
   stage: notify
   rules:
-    - if: '$SMITH_CI_FAILURE_EMAIL_RECIPIENTS != "" && $CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$SMITH_CI_FAILURE_EMAIL_RECIPIENTS != "" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web")'
       when: on_failure
 
 ####
