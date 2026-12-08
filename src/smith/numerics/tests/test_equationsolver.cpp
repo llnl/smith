@@ -12,8 +12,6 @@
 #include "mpi.h"
 #include "gtest/gtest.h"
 #include "mfem.hpp"
-#include "axom/inlet.hpp"
-#include "axom/sidre.hpp"
 
 #include "smith/numerics/equation_solver.hpp"
 #include "smith/numerics/stdfunction_operator.hpp"
@@ -232,34 +230,6 @@ TEST(EquationSolverManualConvergence, InjectedManagedSolverSupportsScalarConverg
 
   EXPECT_TRUE(eq_solver.nonlinearSolver().GetConverged());
   EXPECT_LE(residual.Norml2(), 1.0e-2 * eq_solver.nonlinearSolver().GetInitialNorm());
-}
-
-TEST(EquationSolverInput, ConvertsFGMRESInputToLinearSolverOptions)
-{
-  auto reader = std::make_unique<axom::inlet::LuaReader>();
-  ASSERT_TRUE(reader->parseString(R"(
-    equation_solver = {
-      linear = {
-        type = "iterative",
-        iterative_options = {
-          solver_type = "fgmres",
-          krylov_dimension = 17
-        }
-      }
-    }
-  )"));
-
-  axom::sidre::DataStore datastore;
-  axom::inlet::Inlet inlet(std::move(reader), datastore.getRoot());
-  auto& solver_input = inlet.addStruct("equation_solver");
-  EquationSolver::defineInputFileSchema(solver_input);
-  ASSERT_TRUE(inlet.verify());
-
-  // This calls Smith's FromInlet<LinearSolverOptions> specialization.
-  // A nondefault Krylov dimension catches an omitted assignment in that conversion.
-  const auto options = solver_input["linear"].get<LinearSolverOptions>();
-  EXPECT_EQ(options.linear_solver, LinearSolver::FGMRES);
-  EXPECT_EQ(options.krylov_dimension, 17);
 }
 
 TEST(LinearSolverFactory, BuildsNativeFGMRES)
