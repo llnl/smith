@@ -143,7 +143,6 @@ class BlockInverses {
         SLIC_ERROR_IF(not success, "BlockInverses: factorization failed on block " + std::to_string(b));
       }
     } else {
-
       // Factor each block independently, allowing different block sizes.
       auto* pivots = pivot_data.Write();
       mfem::Array<int> success(num_blocks);
@@ -159,10 +158,6 @@ class BlockInverses {
       for (int b = 0; b < num_blocks; ++b) {
         SLIC_ERROR_IF(not host_success[b], "BlockInverses: factorization failed on block " + std::to_string(b));
       }
-
-      // The factor views and their solves currently access mutable host pointers.
-      factor_data.HostReadWrite();
-      pivot_data.HostReadWrite();
     }
   }
 
@@ -180,11 +175,58 @@ class BlockInverses {
     int pivot_offset = block_start;
     int n = block_end - block_start;
     if (use_cholesky) {
-      return {Factorization{mfem::CholeskyFactors{factor_data.GetData() + factor_offset}}, n};
+      return {Factorization{mfem::CholeskyFactors{factor_data.HostReadWrite() + factor_offset}}, n};
     } else {
-      return {
-          Factorization{mfem::LUFactors{factor_data.GetData() + factor_offset, pivot_data.GetData() + pivot_offset}},
-          n};
+      return {Factorization{mfem::LUFactors{factor_data.HostReadWrite() + factor_offset,
+                                            pivot_data.HostReadWrite() + pivot_offset}},
+              n};
+    }
+  }
+
+  /// @brief get the number of blocks
+  [[nodiscard]]
+  int nblocks() const
+  {
+    return block_offsets.Size() == 0 ? 0 : block_offsets.Size() - 1;
+  }
+
+  /// @brief Solve packed column-major right-hand sides in place, one dense matrix per block.
+  /// @param rhs_offsets Offsets into rhs, including a sentinel; each block stores a multiple of its size.
+  /// @param rhs flattened array of right-hand sides, with each block in column-major order
+  void solve(const mfem::Array<int>& rhs_offsets, mfem::Vector& rhs)
+  {
+    SLIC_ERROR_IF(rhs_offsets.Size() != nblocks() + 1 || rhs_offsets[0] != 0 || rhs_offsets.Last() != rhs.Size(),
+                  "BlockInverses: invalid RHS offsets");
+    const auto* host_offsets = rhs_offsets.HostRead();
+    const auto* host_blocks = block_offsets.HostRead();
+    for (int b = 0; b < nblocks(); ++b) {
+      const int size = host_offsets[b + 1] - host_offsets[b];
+      SLIC_ERROR_IF(size < 0 || size % (host_blocks[b + 1] - host_blocks[b]) != 0,
+                    "BlockInverses: RHS size does not match the block size");
+    }
+    if (nblocks() == 0 || rhs.Size() == 0) return;
+
+    if (use_cholesky) {
+      auto* values = rhs.HostReadWrite();
+      for (int b = 0; b < nblocks(); ++b) {
+        const int size = host_offsets[b + 1] - host_offsets[b];
+        if (size == 0) continue;
+        auto [factorization, n] = getFactorization(b);
+        std::get<mfem::CholeskyFactors>(factorization).Solve(n, size / n, values + host_offsets[b]);
+      }
+    } else {
+      const auto* blocks = block_offsets.Read();
+      const auto* factors_view = factor_data.Read();
+      const auto* factor_starts = factor_offsets.Read();
+      const auto* pivots_view = pivot_data.Read();
+      const auto* rhs_starts = rhs_offsets.Read();
+      auto* rhs_view = rhs.ReadWrite();
+      mfem::forall(nblocks(), [=] MFEM_HOST_DEVICE(int b) {
+        const int n = blocks[b + 1] - blocks[b];
+        for (int j = rhs_starts[b]; j < rhs_starts[b + 1]; j += n) {
+          mfem::kernels::LUSolve(factors_view + factor_starts[b], n, pivots_view + blocks[b], rhs_view + j);
+        }
+      });
     }
   }
 };
@@ -648,103 +690,148 @@ class ComposableWeakForm : public WeakForm {
                       dynamic_cast<const mfem::L2_FECollection*>(aux_pfes.FEColl()) == nullptr,
                   "Element independent auxiliary field requires contiguous dofs.");
 
-    mfem::SparseMatrix diag, offd;
-    HYPRE_BigInt* offd_column_map;
-    dCp_du.GetDiag(diag);
-    dCp_du.GetOffd(offd, offd_column_map);
-    const auto* diag_rows = diag.HostReadI();
-    const auto* diag_columns = diag.HostReadJ();
-    const auto* diag_values = diag.HostReadData();
-    const auto* offd_rows = offd.HostReadI();
-    const auto* offd_columns = offd.HostReadJ();
-    const auto* offd_values = offd.HostReadData();
-    const HYPRE_BigInt first_column = localStart(dCp_du, false);
-    const auto& offsets = dCp_dp_factors.block_offsets;
+    const int num_blocks = dCp_dp_factors.nblocks();
+    const int num_rows = dCp_du.Height();
+    const auto* offsets = dCp_dp_factors.block_offsets.HostRead();
+    const auto* diag_rows = mfem::HostRead(dCp_du.GetDiagMemoryI(), num_rows + 1);
+    const auto* offd_rows = mfem::HostRead(dCp_du.GetOffdMemoryI(), num_rows + 1);
+    const auto* diag_columns = mfem::HostRead(dCp_du.GetDiagMemoryJ(), diag_rows[num_rows]);
+    const auto* offd_columns = mfem::HostRead(dCp_du.GetOffdMemoryJ(), offd_rows[num_rows]);
 
-    // Assemble local rows of the auxiliary variation using global column indices.
-    std::vector<int> aux_row_offsets(1, 0);
-    std::vector<HYPRE_BigInt> aux_columns;
-    std::vector<mfem::real_t> aux_values;
-
-    for (int b = 0; b < offsets.Size() - 1; ++b) {
-      // block indices
-      // Factorization offsets already index local true DOFs; the end is exclusive.
-      const int istart_ltdof = offsets[b];
-      const int iend_ltdof = offsets[b + 1];
-
-      auto [D_factor, n] = dCp_dp_factors.getFactorization(b);
-      SLIC_ERROR_IF(n != iend_ltdof - istart_ltdof, "Factorization size does not match the element tdof blocks");
-
-      // J_k contains the global columns with stored entries in this block's rows, including explicit zeros.
-      std::vector<HYPRE_BigInt> J_k;
-      // Local columns come first, then remote columns; each group is sorted.
-      const int diag_start = diag_rows[istart_ltdof];
-      const int offd_start = offd_rows[istart_ltdof];
-
-      // Map diag and offd entries to RHS columns independently.
-      auto make_rhs_mapping = [&J_k](int start, int end, auto global_column) {
-        std::vector<std::pair<HYPRE_BigInt, int>> entries;
-        const auto num_entries = static_cast<std::size_t>(end - start);
-        entries.reserve(num_entries);
-        for (int j = start; j < end; ++j) {
-          entries.emplace_back(global_column(j), j - start);
-        }
+    // Build J_k, the unique columns of partial_u C_p in each block. Keep local and
+    // remote column indices separate so the result can reuse dCp_du's offd map.
+    mfem::Array<int> diag_block_columns, offd_block_columns;
+    mfem::Array<int> diag_block_offsets(num_blocks + 1), offd_block_offsets(num_blocks + 1);
+    mfem::Array<int> diag_to_rhs(diag_rows[num_rows]), offd_to_rhs(offd_rows[num_rows]);
+    mfem::Array<int> rhs_offsets(num_blocks + 1);
+    mfem::Array<int> aux_diag_rows(num_rows + 1), aux_offd_rows(num_rows + 1);
+    // seed the offsets with a 0 for the first index
+    diag_block_offsets[0] = offd_block_offsets[0] = rhs_offsets[0] = 0;
+    aux_diag_rows[0] = aux_offd_rows[0] = 0;
+    // build J_k block by block
+    for (int b = 0; b < num_blocks; ++b) {
+      const int start = offsets[b];
+      const int end = offsets[b + 1];
+      // make the list of column indices that form the dense matrix for the given block rows
+      // also keeps track of the original CSR column index for gather/scatter operations
+      // and return the number of columns for this rectangular matrix
+      // @param first the offset into columns for the first entry of the first row
+      // @param last the offset into columns sentinel one past the last entry for the last row
+      // @param columns the flattened column index array from the matrix
+      // @param block_columns J_k
+      // @param entry_to_rhs for each offset into columns, store the corresponding rhs offset
+      //                     for direct lookup
+      // @param rhs_column_offset offset by the number of diagonal entries if off diagonal
+      auto make_rhs_mapping = [](int first, int last, const auto* columns, mfem::Array<int>& block_columns,
+                                 mfem::Array<int>& entry_to_rhs, int rhs_column_offset) {
+        // grab all of the column
+        std::vector<std::pair<HYPRE_Int, int>> entries;
+        entries.reserve(static_cast<std::size_t>(last - first));
+        for (int j = first; j < last; ++j) entries.emplace_back(columns[j], j);
         std::sort(entries.begin(), entries.end());
-
-        std::vector<int> entry_to_rhs(num_entries);
+        const int block_start = block_columns.Size();
         for (const auto& [column, entry] : entries) {
-          if (J_k.empty() || J_k.back() != column) J_k.push_back(column);
-          entry_to_rhs[static_cast<std::size_t>(entry)] = static_cast<int>(J_k.size() - 1);
+          if (block_columns.Size() == block_start || block_columns.Last() != column) block_columns.Append(column);
+          entry_to_rhs[entry] = rhs_column_offset + block_columns.Size() - block_start - 1;
         }
-        return entry_to_rhs;
+        return block_columns.Size() - block_start;
       };
-
-      auto diag_to_rhs =
-          make_rhs_mapping(diag_start, diag_rows[iend_ltdof], [&](int j) { return first_column + diag_columns[j]; });
-      // Remote columns are disjoint from the local columns already in J_k.
-      auto offd_to_rhs =
-          make_rhs_mapping(offd_start, offd_rows[iend_ltdof], [&](int j) { return offd_column_map[offd_columns[j]]; });
-
-      // get a dense RHS from dCp_du
-      // Rows follow the block's local true DOFs; columns follow J_k.
-      mfem::DenseMatrix rhs(n, static_cast<int>(J_k.size()));
-      rhs = 0.0;
-      for (int i = istart_ltdof; i < iend_ltdof; ++i) {
-        for (int j = diag_rows[i]; j < diag_rows[i + 1]; ++j) {
-          const int rhs_column = diag_to_rhs[static_cast<std::size_t>(j - diag_start)];
-          rhs(i - istart_ltdof, rhs_column) += diag_values[j];
-        }
-        for (int j = offd_rows[i]; j < offd_rows[i + 1]; ++j) {
-          const int rhs_column = offd_to_rhs[static_cast<std::size_t>(j - offd_start)];
-          rhs(i - istart_ltdof, rhs_column) += offd_values[j];
-        }
+      const int ndiag =
+          make_rhs_mapping(diag_rows[start], diag_rows[end], diag_columns, diag_block_columns, diag_to_rhs, 0);
+      const int noffd =
+          make_rhs_mapping(offd_rows[start], offd_rows[end], offd_columns, offd_block_columns, offd_to_rhs, ndiag);
+      diag_block_offsets[b + 1] = diag_block_columns.Size();
+      offd_block_offsets[b + 1] = offd_block_columns.Size();
+      const auto block_size =
+          static_cast<std::size_t>(end - start) * (static_cast<std::size_t>(ndiag) + static_cast<std::size_t>(noffd));
+      if (block_size > static_cast<std::size_t>(std::numeric_limits<int>::max() - rhs_offsets[b])) {
+        throw std::overflow_error("ComposableWeakForm: auxiliary variation exceeds local CSR capacity");
       }
-
-      // solve (dCp_dp)^-1 dCp_du using the factorization
-      mfem::DenseMatrix DinvR(rhs);
-      if (DinvR.Width() > 0) {
-        std::visit([&](const auto& factorization) { factorization.Solve(n, DinvR.Width(), DinvR.HostReadWrite()); },
-                   D_factor);
-      }
-
-      // delta q = -(dCp_dp)^-1 dCp_du delta u. Retain every entry in I_k x J_k,
-      // including zeros, since the block solve can fill the entire rectangle.
-      for (int i = 0; i < n; ++i) {
-        if (J_k.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()) - aux_columns.size()) {
-          throw std::overflow_error("ComposableWeakForm: auxiliary variation exceeds local CSR capacity");
-        }
-        aux_columns.insert(aux_columns.end(), J_k.begin(), J_k.end());
-        for (int j = 0; j < DinvR.Width(); ++j) {
-          aux_values.push_back(-DinvR(i, j));
-        }
-        aux_row_offsets.push_back(static_cast<int>(aux_columns.size()));
+      rhs_offsets[b + 1] = rhs_offsets[b] + static_cast<int>(block_size);
+      for (int i = start; i < end; ++i) {
+        aux_diag_rows[i + 1] = aux_diag_rows[i] + ndiag;
+        aux_offd_rows[i + 1] = aux_offd_rows[i] + noffd;
       }
     }
 
-    // The CSR constructor copies the arrays and the input field partitions.
+    // Allocate the dense block RHS matrices once, then pack their values on the device.
+    mfem::Vector rhs(rhs_offsets.Last());
+    const auto* blocks = dCp_dp_factors.block_offsets.Read();
+    const auto* rhs_starts = rhs_offsets.Read();
+    const auto* diag_i = mfem::Read(dCp_du.GetDiagMemoryI(), num_rows + 1);
+    const auto* offd_i = mfem::Read(dCp_du.GetOffdMemoryI(), num_rows + 1);
+    const auto* diag_values = mfem::Read(dCp_du.GetDiagMemoryData(), diag_to_rhs.Size());
+    const auto* offd_values = mfem::Read(dCp_du.GetOffdMemoryData(), offd_to_rhs.Size());
+    const auto* diag_mapping = diag_to_rhs.Read();
+    const auto* offd_mapping = offd_to_rhs.Read();
+    auto* rhs_values = rhs.Write();
+    mfem::forall(num_blocks, [=] MFEM_HOST_DEVICE(int b) {
+      const int start = blocks[b];
+      const int n = blocks[b + 1] - start;
+      for (int j = rhs_starts[b]; j < rhs_starts[b + 1]; ++j) rhs_values[j] = 0.0;
+      for (int i = start; i < blocks[b + 1]; ++i) {
+        for (auto j = diag_i[i]; j < diag_i[i + 1]; ++j) {
+          rhs_values[rhs_starts[b] + i - start + n * diag_mapping[j]] += diag_values[j];
+        }
+        for (auto j = offd_i[i]; j < offd_i[i + 1]; ++j) {
+          rhs_values[rhs_starts[b] + i - start + n * offd_mapping[j]] += offd_values[j];
+        }
+      }
+    });
+
+    // invert each block in place into rhs
+    dCp_dp_factors.solve(rhs_offsets, rhs);
+
+    HYPRE_BigInt* offd_column_map;
+    HYPRE_Int offd_num_columns;
+    dCp_du.GetOffdColMap(offd_column_map, offd_num_columns);
+    auto make_sparse = [num_rows](const mfem::Array<int>& rows, int width) {
+      // Use MFEM's configured allocator, including Umpire host memory on GPU builds.
+      auto matrix = std::make_unique<mfem::SparseMatrix>(num_rows, width, 0);
+      std::copy(rows.HostRead(), rows.HostRead() + num_rows + 1, matrix->HostWriteI());
+      matrix->GetMemoryJ().Delete();
+      matrix->GetMemoryJ().New(rows.Last());
+      matrix->GetMemoryData().Delete();
+      matrix->GetMemoryData().New(rows.Last());
+      return matrix;
+    };
+    auto aux_diag = make_sparse(aux_diag_rows, dCp_du.Width());
+    auto aux_offd = make_sparse(aux_offd_rows, offd_num_columns);
+    const auto* diag_starts = diag_block_offsets.Read();
+    const auto* offd_starts = offd_block_offsets.Read();
+    const auto* diag_cols = diag_block_columns.Read();
+    const auto* offd_cols = offd_block_columns.Read();
+    const auto* aux_diag_i = aux_diag->ReadI();
+    const auto* aux_offd_i = aux_offd->ReadI();
+    auto* aux_diag_j = aux_diag->WriteJ();
+    auto* aux_offd_j = aux_offd->WriteJ();
+    auto* aux_diag_values = aux_diag->WriteData();
+    auto* aux_offd_values = aux_offd->WriteData();
+    const auto* solutions = rhs.Read();
+    // delta p = -(partial_p C_p)^-1 partial_u C_p delta u. Retain the entire
+    // I_k x J_k rectangle, including zeros and fill introduced by the solve.
+    mfem::forall(num_blocks, [=] MFEM_HOST_DEVICE(int b) {
+      const int start = blocks[b];
+      const int n = blocks[b + 1] - start;
+      const int ndiag = diag_starts[b + 1] - diag_starts[b];
+      const int noffd = offd_starts[b + 1] - offd_starts[b];
+      for (int i = start; i < blocks[b + 1]; ++i) {
+        for (int j = 0; j < ndiag; ++j) {
+          aux_diag_j[aux_diag_i[i] + j] = diag_cols[diag_starts[b] + j];
+          aux_diag_values[aux_diag_i[i] + j] = -solutions[rhs_starts[b] + i - start + n * j];
+        }
+        for (int j = 0; j < noffd; ++j) {
+          aux_offd_j[aux_offd_i[i] + j] = offd_cols[offd_starts[b] + j];
+          aux_offd_values[aux_offd_i[i] + j] = -solutions[rhs_starts[b] + i - start + n * (ndiag + j)];
+        }
+      }
+    });
+
+    // The diag/offd constructor accepts device-resident values; keep its backing
+    // matrices and dCp_du's column map alive through the multiplication below.
     auto aux_variation_mat = std::make_unique<mfem::HypreParMatrix>(
-        dCp_du.GetComm(), dCp_du.Height(), dCp_du.GetGlobalNumRows(), dCp_du.GetGlobalNumCols(), aux_row_offsets.data(),
-        aux_columns.data(), aux_values.data(), dCp_du.GetRowStarts(), dCp_du.GetColStarts());
+        dCp_du.GetComm(), dCp_du.GetGlobalNumRows(), dCp_du.GetGlobalNumCols(), dCp_du.GetRowStarts(),
+        dCp_du.GetColStarts(), aux_diag.get(), aux_offd.get(), offd_column_map);
 
     // Own the product's partitions so it outlives aux_variation_mat.
     return HypreMatPtr(mfem::ParMult(&dJ_dp, aux_variation_mat.get(), true));

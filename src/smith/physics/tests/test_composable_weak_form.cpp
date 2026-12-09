@@ -40,7 +40,7 @@
 
 namespace {
 
-/// @brief check the BlockInverses class by creating a tridiagonal positive-definite system 
+/// @brief check the BlockInverses class by creating a tridiagonal positive-definite system
 /// computing b = Ax^*
 /// solving Ax = b
 /// and comparing x to x^*
@@ -76,6 +76,30 @@ void checkBlockFactorization(bool symmetric)
     mfem::SparseMatrix diag;
     matrix.GetDiag(diag);
     const auto& entries = std::as_const(diag);
+    EXPECT_EQ(inverses.nblocks(), 3);
+
+    // Vary both the block size and the RHS count, including blocks with no columns.
+    mfem::Array<int> rhs_offsets{0};
+    for (int b = 0; b < inverses.nblocks(); ++b) {
+      const int nrhs = (b + pass) % 3 == 1 ? 0 : b + 1;
+      rhs_offsets.Append(rhs_offsets.Last() + (offsets[b + 1] - offsets[b]) * nrhs);
+    }
+    mfem::Vector rhs_values(rhs_offsets.Last()), expected(rhs_offsets.Last());
+    rhs_values = 0.0;
+    for (int b = 0; b < inverses.nblocks(); ++b) {
+      const int start = offsets[b];
+      const int n = offsets[b + 1] - start;
+      for (int j = rhs_offsets[b]; j < rhs_offsets[b + 1]; j += n) {
+        for (int i = 0; i < n; ++i) {
+          expected[j + i] = i + 2.0 * j + 1.0;
+          for (int k = 0; k < n; ++k) rhs_values[j + i] += entries(start + i, start + k) * (k + 2.0 * j + 1.0);
+        }
+      }
+    }
+    inverses.solve(rhs_offsets, rhs_values);
+    rhs_values -= expected;
+    EXPECT_LT(rhs_values.Normlinf(), 1.0e-12);
+
     for (int b = 0; b + 1 < offsets.Size(); ++b) {
       SCOPED_TRACE(b);
       const int start = offsets[b];
@@ -107,6 +131,183 @@ void checkBlockFactorization(bool symmetric)
 TEST(BlockInverses, VariableSizeLUBlocks) { checkBlockFactorization(false); }
 
 TEST(BlockInverses, SymmetricBlocks) { checkBlockFactorization(true); }
+
+TEST(BlockInverses, EmptyRightHandSides)
+{
+  smith::composable::BlockInverses inverses;
+  EXPECT_EQ(inverses.nblocks(), 0);
+  mfem::Array<int> rhs_offsets{0};
+  mfem::Vector rhs;
+  inverses.solve(rhs_offsets, rhs);
+}
+
+// A linear two-input form lets the correction tests prescribe sparse patterns exactly.
+class MatrixWeakForm : public smith::WeakForm {
+ public:
+  MatrixWeakForm(std::shared_ptr<mfem::HypreParMatrix> du, std::shared_ptr<mfem::HypreParMatrix> dp)
+      : WeakForm("matrix_form"), du_(std::move(du)), dp_(std::move(dp))
+  {
+  }
+
+  mfem::Vector residual(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>& fields,
+                        const std::vector<smith::ConstQuadratureFieldPtr>&) const override
+  {
+    mfem::Vector result(du_->Height()), auxiliary(dp_->Height());
+    du_->Mult(*fields[0], result);
+    dp_->Mult(*fields[1], auxiliary);
+    result += auxiliary;
+    return result;
+  }
+
+  std::unique_ptr<mfem::HypreParMatrix> jacobian(const smith::TimeInfo&, smith::ConstFieldPtr,
+                                                 const std::vector<smith::ConstFieldPtr>&,
+                                                 const std::vector<double>& tangents,
+                                                 const std::vector<smith::ConstQuadratureFieldPtr>&) const override
+  {
+    // Preserve the prescribed CSR ordering when only one input is differentiated.
+    if (tangents[0] == 0.0 || tangents[1] == 0.0) {
+      auto result = std::make_unique<mfem::HypreParMatrix>(tangents[0] == 0.0 ? *dp_ : *du_);
+      *result *= tangents[0] == 0.0 ? tangents[1] : tangents[0];
+      return result;
+    }
+    return std::unique_ptr<mfem::HypreParMatrix>(mfem::Add(tangents[0], *du_, tangents[1], *dp_));
+  }
+
+  void jvp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>&,
+           const std::vector<smith::ConstQuadratureFieldPtr>&, smith::ConstFieldPtr,
+           const std::vector<smith::ConstFieldPtr>&, const std::vector<smith::ConstQuadratureFieldPtr>&,
+           smith::DualFieldPtr) const override
+  {
+    throw std::logic_error("MatrixWeakForm jvp is unused");
+  }
+
+  void vjp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>&,
+           const std::vector<smith::ConstQuadratureFieldPtr>&, smith::ConstFieldPtr, smith::DualFieldPtr,
+           const std::vector<smith::DualFieldPtr>&, const std::vector<smith::QuadratureFieldPtr>&) const override
+  {
+    throw std::logic_error("MatrixWeakForm vjp is unused");
+  }
+
+ private:
+  std::shared_ptr<mfem::HypreParMatrix> du_, dp_;
+};
+
+void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
+{
+  int rank, nranks;
+  MPI_Comm_rank(MPI_COMM_WORLD, &rank);
+  MPI_Comm_size(MPI_COMM_WORLD, &nranks);
+  constexpr int num_blocks = 3;
+  constexpr int block_size = 9;
+  constexpr int local_size = num_blocks * block_size;
+  constexpr int input_size = num_blocks * 4;
+  auto serial = mfem::Mesh::MakeCartesian2D(num_blocks * nranks, 1, mfem::Element::QUADRILATERAL);
+  std::vector<int> partition(num_blocks * nranks);
+  for (int e = 0; e < num_blocks * nranks; ++e) partition[e] = e / num_blocks;
+  mfem::ParMesh mesh(MPI_COMM_WORLD, serial, partition.data());
+  smith::FiniteElementState u(mesh, smith::L2<1>{}, "u");
+  auto p = std::make_shared<smith::FiniteElementState>(mesh, smith::L2<2>{}, "p");
+  ASSERT_EQ(p->Size(), local_size);
+  ASSERT_EQ(u.Size(), input_size);
+  u = 0.0;
+  *p = 0.0;
+
+  auto block_entry = [symmetric](int i, int j) {
+    if (i == j) return 4.0 + i;
+    if (i == j + 1) return symmetric ? 0.5 : 12.0;  // force LU pivoting
+    if (i + 1 == j) return 0.5;
+    return 0.0;
+  };
+  mfem::SparseMatrix local_a(local_size), local_identity(local_size), local_zero(local_size, input_size);
+  for (int i = 0; i < local_size; ++i) {
+    local_identity.Set(i, i, 1.0);
+    const int start = (i / block_size) * block_size;
+    for (int j = 0; j < block_size; ++j) local_a.Set(i, start + j, block_entry(i - start, j));
+  }
+  local_a.Finalize();
+  local_identity.Finalize();
+  local_zero.Finalize();
+  auto* starts = p->space().GetTrueDofOffsets();
+  auto* input_starts = u.space().GetTrueDofOffsets();
+  const HYPRE_BigInt global_size = local_size * nranks;
+  const HYPRE_BigInt global_input_size = input_size * nranks;
+  auto a = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_WORLD, global_size, starts, &local_a);
+  auto identity = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_WORLD, global_size, starts, &local_identity);
+  auto zero = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_WORLD, global_size, global_input_size, starts,
+                                                     input_starts, &local_zero);
+
+  std::vector<int> rows{0};
+  std::vector<HYPRE_BigInt> columns;
+  std::vector<mfem::real_t> values;
+  const HYPRE_BigInt first = rank * input_size;
+  const HYPRE_BigInt remote = ((rank + 1) % nranks) * input_size;
+  for (int i = 0; i < local_size; ++i) {
+    auto add = [&](HYPRE_BigInt column, double value) {
+      columns.push_back(column);
+      values.push_back(value);
+    };
+    if (!empty_stencil) {
+      if (i < block_size) {
+        // Unsorted columns and different row stencils within a block, with an explicit zero.
+        add(first + 11, i + 1.0);
+        add(first + 7, 0.0);
+        if (i % 2 == 0) add(first + 1, -2.0);
+        if (nranks > 1) add(remote + 3, 0.25 * (i + 1));
+      } else if (i >= 2 * block_size) {
+        // This block has only remote columns in a multi-rank run. The middle block is empty.
+        add(remote + 5, i + 0.5);
+        if (i % 2 == 0) add(remote + 2, -1.0);
+      }
+    }
+    rows.push_back(static_cast<int>(columns.size()));
+  }
+  auto b = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_WORLD, local_size, global_size, global_input_size,
+                                                  rows.data(), columns.data(), values.data(), starts, input_starts);
+  auto primary = std::make_shared<MatrixWeakForm>(zero, identity);
+  auto constraint = std::make_shared<MatrixWeakForm>(b, a);
+  smith::NonlinearSolverOptions nonlinear_options{
+      .nonlin_solver = smith::NonlinearSolver::Newton, .absolute_tol = 1.0e-12, .print_level = 0};
+  smith::LinearSolverOptions linear_options{.linear_solver = smith::LinearSolver::SuperLU};
+  auto solver = std::make_shared<smith::EquationSolver>(nonlinear_options, linear_options, MPI_COMM_WORLD);
+  smith::composable::auxiliary_equation_properties properties;
+  properties.independent_block_diagonal = true;
+  properties.symmetric = symmetric;
+  properties.skip_recomputation = true;
+  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, solver, properties}}};
+  smith::ComposableWeakForm<1> form("sparse_blocks", primary, std::move(solves));
+
+  mfem::DenseMatrix dense_block(block_size);
+  for (int i = 0; i < block_size; ++i) {
+    for (int j = 0; j < block_size; ++j) dense_block(i, j) = block_entry(i, j);
+  }
+  mfem::DenseMatrixInverse reference(dense_block);
+  for (double tangent : {1.0, -0.75}) {
+    // The second assembly reuses the factors, with a changed RHS scale.
+    auto jacobian = form.jacobian(smith::TimeInfo(0.0, 1.0), nullptr, {&u}, {tangent});
+    for (HYPRE_BigInt column = 0; column < global_input_size; ++column) {
+      SCOPED_TRACE(column);
+      mfem::Vector direction(input_size), action(local_size), rhs(local_size);
+      direction = 0.0;
+      if (column >= first && column < first + input_size) direction[column - first] = 1.0;
+      b->Mult(direction, rhs);
+      jacobian->Mult(direction, action);
+      const auto* rhs_data = rhs.HostRead();
+      const auto* action_data = action.HostRead();
+      for (int k = 0; k < num_blocks; ++k) {
+        mfem::Vector block_rhs(block_size), expected(block_size);
+        for (int i = 0; i < block_size; ++i) block_rhs[i] = rhs_data[k * block_size + i];
+        reference.Mult(block_rhs, expected);
+        for (int i = 0; i < block_size; ++i) {
+          EXPECT_NEAR(action_data[k * block_size + i], -tangent * expected[i], 1.0e-11);
+        }
+      }
+    }
+  }
+}
+
+TEST(ComposableWeakForm, SparseLUBlockCorrection) { checkSparseBlockCorrection(false, false); }
+TEST(ComposableWeakForm, SparseSymmetricBlockCorrection) { checkSparseBlockCorrection(true, false); }
+TEST(ComposableWeakForm, EmptyBlockCorrection) { checkSparseBlockCorrection(false, true); }
 
 constexpr int dimension = 2;
 constexpr double pi = std::numbers::pi;
@@ -327,6 +528,12 @@ TEST(ComposableWeakForm, BlockAndGeneralSchurJacobiansAgree)
 int main(int argc, char* argv[])
 {
   ::testing::InitGoogleTest(&argc, argv);
-  smith::ApplicationManager application_manager(argc, argv);
+  bool use_gpu = false;
+  mfem::OptionsParser options(argc, argv);
+  options.AddOption(&use_gpu, "-gpu", "--gpu", "-cpu", "--cpu", "Run with the GPU backend.");
+  options.ParseCheck();
+  smith::ApplicationManager application_manager(argc, argv, MPI_COMM_WORLD, true,
+                                                use_gpu ? smith::ExecutionSpace::GPU : smith::ExecutionSpace::CPU);
+  MFEM_VERIFY(!use_gpu || mfem::Device::Allows(mfem::Backend::DEVICE_MASK), "GPU backend was not enabled");
   return RUN_ALL_TESTS();
 }
