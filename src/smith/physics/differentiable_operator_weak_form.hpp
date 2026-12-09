@@ -13,7 +13,6 @@
 #pragma once
 
 #include "smith/smith_config.hpp"
-
 #ifdef SMITH_USE_ENZYME
 
 #include <algorithm>
@@ -30,6 +29,7 @@
 #include <vector>
 
 #include "fem/dfem/doperator.hpp"
+#include "general/enzyme.hpp"
 
 #include "smith/infrastructure/logger.hpp"
 #include "smith/numerics/functional/finite_element.hpp"
@@ -85,10 +85,19 @@ struct DfemBodyQFunction<spatial_dim, OutputSpace, Integrand, std::integer_seque
   const double* time_data;
 
   MFEM_HOST_DEVICE void operator()(const Coordinate& deformed_coordinates,
-                                   const CoordinateGradient& deformed_jacobian, const double& weight,
+                                   const CoordinateGradient& deformed_jacobian, const mfem::real_t& weight,
                                    const FieldArguments&... field_arguments, OutputValue& output_value,
                                    OutputGradient& output_gradient) const
   {
+#ifdef MFEM_USE_ENZYME
+    // All quadrature inputs contain real values. Enzyme needs their types even
+    // when an integrand copies an input into a tuple without reading its value.
+    MFEM_ENZYME_REAL(deformed_coordinates);
+    MFEM_ENZYME_REAL(deformed_jacobian);
+    MFEM_ENZYME_REAL(weight);
+    (MFEM_ENZYME_REAL(field_arguments), ...);
+#endif
+
     const auto inverse_jacobian = mfem::future::inv(deformed_jacobian);
     const auto jacobian_weight = mfem::future::det(deformed_jacobian) * weight;
     const mfem::future::tuple<const FieldArguments&...> arguments{field_arguments...};
