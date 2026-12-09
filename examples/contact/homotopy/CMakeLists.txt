@@ -12,6 +12,14 @@ if (TRIBOL_FOUND AND STRUMPACK_FOUND AND SMITH_ENABLE_CONTINUATION)
     smith_add_example_test(NAME          two_blocks
                            COMMAND       two_blocks_example
                            NUM_MPI_TASKS 4)
+    
+    smith_add_example_test(NAME          two_blocks_check
+                           COMMAND       two_blocks_example --check-only 1
+                           NUM_MPI_TASKS 4)
+    
+    smith_add_example_test(NAME          two_blocks_initial_gap
+                           COMMAND       two_blocks_example --initial-gap 0.01 --displacement -0.07
+                           NUM_MPI_TASKS 4)
     install(
         FILES
             two_blocks.cpp
