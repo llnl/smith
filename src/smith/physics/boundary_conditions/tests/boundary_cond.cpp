@@ -76,7 +76,9 @@ TEST(BoundaryCond, DirectLocalDofs)
   mfem::Array<int> true_dofs;
   for (int i = 0; i < local_dofs.Size(); i++) {
     int tdof = state.space().GetLocalTDofNumber(local_dofs[i]);
-    if (tdof >= 0) true_dofs.Append(tdof);
+    if (tdof >= 0) {
+      true_dofs.Append(tdof);
+    }
   }
 
   bcs.addEssential(local_dofs, coef, state.space());
