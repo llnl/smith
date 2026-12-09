@@ -19,6 +19,8 @@
 #include "smith/physics/state/finite_element_state.hpp"
 #include "smith/physics/state/finite_element_dual.hpp"
 
+#include <array>
+
 namespace smith {
 
 template <int spatial_dim, typename OutputSpace, typename inputs = Parameters<>,
@@ -110,6 +112,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
   template <int... active_parameters, typename BodyIntegralType>
   void addBodyIntegral(DependsOn<active_parameters...>, std::string body_name, BodyIntegralType integrand)
   {
+    markActiveInputs<active_parameters...>();
     weak_form_->AddDomainIntegral(Dimension<spatial_dim>{}, DependsOn<active_parameters...>{}, integrand,
                                   mesh_->domain(body_name));
 
@@ -191,6 +194,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
   template <int... active_parameters, typename BoundaryIntegrandType>
   void addBoundaryIntegral(DependsOn<active_parameters...>, std::string boundary_name, BoundaryIntegrandType integrand)
   {
+    markActiveInputs<active_parameters...>();
     weak_form_->AddBoundaryIntegral(Dimension<spatial_dim - 1>{}, DependsOn<active_parameters...>{}, integrand,
                                     mesh_->domain(boundary_name));
 
@@ -232,6 +236,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
   void addInteriorBoundaryIntegral(DependsOn<active_parameters...>, std::string interior_name,
                                    InteriorIntegrandType integrand)
   {
+    markActiveInputs<active_parameters...>();
     weak_form_->AddInteriorFaceIntegral(Dimension<spatial_dim - 1>{}, DependsOn<active_parameters...>{}, integrand,
                                         mesh_->domain(interior_name));
 
@@ -380,6 +385,18 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
     dt_ = time_info.dt();
     cycle_ = time_info.cycle();
 
+    // A zero reverse seed produces a zero VJP for every input.  Reaction
+    // outputs are often unused by the objective, so their seeds are exactly
+    // zero.  Avoid evaluating and assembling every weak-form derivative in
+    // that common case.  The collective ensures every rank takes the same
+    // branch, including ranks with no locally-owned entries.
+    const int local_seed_is_nonzero = v_field->Normlinf() != 0.0;
+    int global_seed_is_nonzero = 0;
+    MPI_Allreduce(&local_seed_is_nonzero, &global_seed_is_nonzero, 1, MPI_INT, MPI_MAX, v_field->comm());
+    if (!global_seed_is_nonzero) {
+      return;
+    }
+
     auto vecJacs = vectorJacobianFunctions(std::make_integer_sequence<int, sizeof...(input_indices)>{},
                                            time_info.time(), shape_disp, v_field, fields);
     {
@@ -390,7 +407,7 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
     }
 
     for (size_t input_col = 0; input_col < fields.size(); ++input_col) {
-      if (vjp_sensitivities[input_col] != nullptr) {
+      if (vjp_sensitivities[input_col] != nullptr && active_inputs_[input_col]) {
         auto vec_jac = smith::get<DERIVATIVE>(vecJacs[input_col](time_info.time(), shape_disp, v_field, fields));
         auto vec_jac_mfem_vector = assemble(vec_jac);
         *vjp_sensitivities[input_col] += *vec_jac_mfem_vector;
@@ -400,17 +417,33 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
 
   /// @brief Accessor to get a reference to the underlying ShapeAwareFunctional in case more direct access is needed.
   /// @return Reference to ShapeAwareFunctional instance.
-  ShapeAwareFunctional<ShapeDispSpace, OutputSpace(InputSpaces...)>& getShapeAwareResidual() { return *weak_form_; }
+  ShapeAwareFunctional<ShapeDispSpace, OutputSpace(InputSpaces...)>& getShapeAwareResidual()
+  {
+    // Direct additions through the returned functional bypass the dependency
+    // bookkeeping above, so conservatively regard every input as active.
+    active_inputs_.fill(true);
+    return *weak_form_;
+  }
 
   /// @brief Accessor to get a reference to the underlying ShapeAwareFunctional vector-residual in case more direct
   /// access is needed.
   /// @return Reference to ShapeAwareFunctional instance.
   ShapeAwareFunctional<ShapeDispSpace, double(OutputSpace, InputSpaces...)>& getShapeAwareVectorTimesResidual()
   {
+    active_inputs_.fill(true);
     return *v_dot_weak_form_residual_;
   }
 
  protected:
+  /// Record the union of the input dependencies declared by all integrals.
+  template <int... active_parameters>
+  void markActiveInputs()
+  {
+    static_assert(((active_parameters >= 0 && active_parameters < static_cast<int>(sizeof...(InputSpaces))) && ...),
+                  "DependsOn index is outside the FunctionalWeakForm input list");
+    ((active_inputs_[active_parameters] = true), ...);
+  }
+
   /// @brief Helper to validate input spaces recursively (for constructor)
   template <size_t I>
   void validateInputSpaces(const SpacesT& input_mfem_spaces) const
@@ -523,6 +556,9 @@ class FunctionalWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
 
   /// @brief functional residual times and arbitrary vector v (same space as residual) evaluator, shape aware
   std::unique_ptr<ShapeAwareFunctional<ShapeDispSpace, double(OutputSpace, InputSpaces...)>> v_dot_weak_form_residual_;
+
+  /// True when at least one registered integral depends on the corresponding input field.
+  std::array<bool, sizeof...(InputSpaces)> active_inputs_{};
 };
 
 /// @brief Helper function to construct vector of spaces from an existing vector of FiniteElementState.

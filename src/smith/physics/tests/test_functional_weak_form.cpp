@@ -193,6 +193,28 @@ TEST_F(WeakFormFixture, VjpConsistency)
   }
 }
 
+TEST_F(WeakFormFixture, ZeroSeedVjpLeavesSensitivitiesUnchanged)
+{
+  auto input_fields = getConstFieldPointers(states, params);
+  auto field_vjps = getFieldPointers(state_duals, param_duals);
+
+  smith::FiniteElementState zero_seed(states[DISP].space(), "zero_seed");
+  zero_seed = 0.0;
+
+  const auto shape_norm_before = shape_disp_dual->Norml2();
+  std::vector<double> field_norms_before;
+  for (auto* sensitivity : field_vjps) {
+    field_norms_before.push_back(sensitivity->Norml2());
+  }
+
+  weak_form->vjp(time_info, shape_disp.get(), input_fields, {}, &zero_seed, shape_disp_dual.get(), field_vjps, {});
+
+  EXPECT_DOUBLE_EQ(shape_norm_before, shape_disp_dual->Norml2());
+  for (size_t i = 0; i < field_vjps.size(); ++i) {
+    EXPECT_DOUBLE_EQ(field_norms_before[i], field_vjps[i]->Norml2());
+  }
+}
+
 TEST_F(WeakFormFixture, JvpConsistency)
 {
   // initialize the displacement and acceleration to a non-trivial field

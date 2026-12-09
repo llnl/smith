@@ -114,19 +114,25 @@ struct ThermoMechanicsSystem : public SystemBase {
    * The material is called as material(dt, state, grad_u, grad_v, T, grad_T, params...) and
    * must expose a `density` member for the cycle-zero acceleration solve.
    *
+   * @tparam active_parameters Zero-based indices of parameter fields used by the material.
    * @tparam MaterialType The material model type.
+   * @param depends_on Selects the parameter fields passed to the material model.
    * @param material The material model instance.
    * @param domain_name The name of the domain to apply the material to.
    */
-  template <typename MaterialType>
-  void setMaterial(const MaterialType& material, const std::string& domain_name)
+  template <int... active_parameters, typename MaterialType>
+  void setMaterial(DependsOn<active_parameters...> /*depends_on*/, const MaterialType& material,
+                   const std::string& domain_name)
   {
+    static_assert(((active_parameters >= 0 && active_parameters < static_cast<int>(sizeof...(parameter_space))) && ...),
+                  "Material DependsOn index is outside the ThermoMechanicsSystem parameter list");
     auto captured_disp_rule = disp_time_rule;
     auto captured_temp_rule = temperature_time_rule;
 
     solid_weak_form->addBodyIntegral(
-        domain_name, [=](auto t_info, auto /*X*/, auto u, auto u_old, auto v_old, auto a_old, auto temperature,
-                         auto temperature_old, auto... params) {
+        DependsOn<0, 1, 2, 3, 4, 5, 6 + active_parameters...>{}, domain_name,
+        [=](auto t_info, auto /*X*/, auto u, auto u_old, auto v_old, auto a_old, auto temperature, auto temperature_old,
+            auto... params) {
           auto [u_current, v_current, a_current] = captured_disp_rule->interpolate(t_info, u, u_old, v_old, a_old);
           auto T = captured_temp_rule->value(t_info, temperature, temperature_old);
 
@@ -136,28 +142,38 @@ struct ThermoMechanicsSystem : public SystemBase {
           return smith::tuple{get<VALUE>(a_current) * material.density, pk};
         });
 
-    thermal_weak_form->addBodyIntegral(domain_name, [=](auto t_info, auto /*X*/, auto T, auto T_old, auto disp,
-                                                        auto disp_old, auto v_old, auto a_old, auto... params) {
-      auto [T_current, T_dot] = captured_temp_rule->interpolate(t_info, T, T_old);
-      auto [u, v, a] = captured_disp_rule->interpolate(t_info, disp, disp_old, v_old, a_old);
+    thermal_weak_form->addBodyIntegral(
+        DependsOn<0, 1, 2, 3, 4, 5, 6 + active_parameters...>{}, domain_name,
+        [=](auto t_info, auto /*X*/, auto T, auto T_old, auto disp, auto disp_old, auto v_old, auto a_old,
+            auto... params) {
+          auto [T_current, T_dot] = captured_temp_rule->interpolate(t_info, T, T_old);
+          auto [u, v, a] = captured_disp_rule->interpolate(t_info, disp, disp_old, v_old, a_old);
 
-      typename MaterialType::State state;
-      auto [pk, C_v, s0, q0] = material(t_info.dt(), state, get<DERIVATIVE>(u), get<DERIVATIVE>(v),
-                                        get<VALUE>(T_current), get<DERIVATIVE>(T_current), params...);
-      auto dT_dt = get<VALUE>(T_dot);
-      return smith::tuple{C_v * dT_dt - s0, -q0};
-    });
+          typename MaterialType::State state;
+          auto [pk, C_v, s0, q0] = material(t_info.dt(), state, get<DERIVATIVE>(u), get<DERIVATIVE>(v),
+                                            get<VALUE>(T_current), get<DERIVATIVE>(T_current), params...);
+          auto dT_dt = get<VALUE>(T_dot);
+          return smith::tuple{C_v * dT_dt - s0, -q0};
+        });
 
     // Cycle-zero: u and v are given, solve for a; temperature at initial condition
-    cycle_zero_weak_form->addBodyIntegral(domain_name, [=](auto t_info, auto /*X*/, auto u, auto v, auto a,
-                                                           auto temperature, auto temperature_old, auto... params) {
-      auto T = captured_temp_rule->value(t_info, temperature, temperature_old);
+    cycle_zero_weak_form->addBodyIntegral(
+        DependsOn<0, 1, 2, 3, 4, 5 + active_parameters...>{}, domain_name,
+        [=](auto t_info, auto /*X*/, auto u, auto v, auto a, auto temperature, auto temperature_old, auto... params) {
+          auto T = captured_temp_rule->value(t_info, temperature, temperature_old);
 
-      typename MaterialType::State state;
-      auto [pk, C_v, s0, q0] = material(t_info.dt(), state, get<DERIVATIVE>(u), get<DERIVATIVE>(v), get<VALUE>(T),
-                                        get<DERIVATIVE>(T), params...);
-      return smith::tuple{get<VALUE>(a) * material.density, pk};
-    });
+          typename MaterialType::State state;
+          auto [pk, C_v, s0, q0] = material(t_info.dt(), state, get<DERIVATIVE>(u), get<DERIVATIVE>(v), get<VALUE>(T),
+                                            get<DERIVATIVE>(T), params...);
+          return smith::tuple{get<VALUE>(a) * material.density, pk};
+        });
+  }
+
+  /** @brief Set a material that depends on every parameter field. */
+  template <typename MaterialType>
+  void setMaterial(const MaterialType& material, const std::string& domain_name)
+  {
+    setMaterialAllParams(material, domain_name, std::make_index_sequence<sizeof...(parameter_space)>{});
   }
 
   /**
@@ -316,6 +332,12 @@ struct ThermoMechanicsSystem : public SystemBase {
   }
 
  private:
+  template <typename MaterialType, std::size_t... Is>
+  void setMaterialAllParams(const MaterialType& material, const std::string& domain_name, std::index_sequence<Is...>)
+  {
+    setMaterial(DependsOn<static_cast<int>(Is)...>{}, material, domain_name);
+  }
+
   template <typename BodyForceType, std::size_t... Is>
   void addSolidBodyForceAllParams(const std::string& domain_name, BodyForceType force_function,
                                   std::index_sequence<Is...>)
