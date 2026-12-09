@@ -358,10 +358,10 @@ class BlockSchurPreconditioner : public BlockPreconditioner {
   std::optional<SchurApproxType> approx_type_;
 
   /**
-   * @brief The action of the lower sweep on the block vector (b_1, b_2)
+   * @brief The fused A11 solve and lower sweep on the block vector (b_1, b_2)
    *
    * @param in The block input vector (b_1, b_2)
-   * @param out The block output vector [I, 0; -A21 A11^-1, I] (b_1, b_2)
+   * @param out The block output vector [A11^-1, 0; -A21 A11^-1, I] (b_1, b_2)
    */
   void LowerBlock(const mfem::Vector& in, mfem::Vector& out) const;
 
