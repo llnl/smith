@@ -157,8 +157,7 @@ dane-comparison:
     ALLOC_TIME: "30"
   extends: .comparison_build_on_dane
 
-# Send failure notifications from Dane because mutt-based email delivery has
-# been verified on Dane runners.
+# Send failure notifications from Dane
 notify-failure:
   variables:
     ALLOC_NODES: "1"

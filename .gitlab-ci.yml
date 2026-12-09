@@ -180,7 +180,7 @@ stages:
 
 .failure_notification_script:
   script:
-    - ./scripts/gitlab/notify_failure.sh
+    - python3 scripts/gitlab/notify_failure.py
 
 # This is where jobs are included for each system
 include:
