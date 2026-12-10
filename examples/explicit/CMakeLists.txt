@@ -24,7 +24,8 @@ if(SMITH_USE_ENZYME)
 
         # error: failed to meet occupancy target given by 'amdgpu-waves-per-eu' in ...
         # desired occupancy was 4, final occupancy is 3 [-Werror,-Wpass-failed]
-        target_compile_options(explicit_${example_name} PRIVATE -Wno-pass-failed)
+        # error: Enzyme: Cannot deduce type of load  ... , assumed {[-1]:Float@double} [-Werror]
+        target_compile_options(explicit_${example_name} PRIVATE -Wno-pass-failed -Wno-error)
     endforeach()
 
     install(
