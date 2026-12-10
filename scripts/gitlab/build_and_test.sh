@@ -1,4 +1,10 @@
 #!/bin/bash
+##############################################################################
+# Copyright (c) Lawrence Livermore National Security, LLC and
+# other Smith Project Developers. See the top-level COPYRIGHT file for details.
+#
+# SPDX-License-Identifier: (BSD-3-Clause)
+##############################################################################
 
 echo "DO_INTEGRATION_TESTS=${DO_INTEGRATION_TESTS}"
 echo "EXTRA_BUILD_OPTIONS=${EXTRA_BUILD_OPTIONS}"
