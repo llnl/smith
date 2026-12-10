@@ -1,4 +1,10 @@
 #!/bin/bash
+##############################################################################
+# Copyright (c) Lawrence Livermore National Security, LLC and
+# other Smith Project Developers. See the top-level COPYRIGHT file for details.
+#
+# SPDX-License-Identifier: (BSD-3-Clause)
+##############################################################################
 #
 # Uberenv is used as a submodule. This script updates uberenv to a given ref.
 # This is used in CI context so that we can test that an update of Uberenv

@@ -7,8 +7,6 @@
 ##############################################################################
 
 variables:
-  #TODO: uncomment this when everyone has service user access across all the machines
-  #LLNL_SERVICE_USER: asmith
   GIT_STRATEGY: clone
   GIT_SUBMODULE_STRATEGY: recursive
   PROJECT_ALLOC_NAME: ${CI_PROJECT_NAME}_ci_${CI_PIPELINE_ID}
@@ -16,6 +14,8 @@ variables:
   FULL_BUILD_ROOT: ${CI_BUILDS_DIR}/smith/${CI_JOB_NAME}
   ALLOC_BANK: eng
   SPOT_DIR: ${BUILD_ROOT}/califiles
+  # Space-separated list of addresses to notify when a pipeline fails.
+  SMITH_CI_FAILURE_EMAIL_RECIPIENTS: "chapman39@llnl.gov"
 
 workflow:
   auto_cancel:
@@ -38,6 +38,7 @@ stages:
   - examples
   - benchmarks
   - comparison
+  - notify
 
 # Run src build each push
 # NOTE: When you add a new workflow, remember to add it to this `if` statement!
@@ -88,6 +89,13 @@ stages:
   dependencies:
     - dane-gcc_13_3_1-benchmarks
     - dane-llvm_19_1_3-benchmarks
+
+# Send an extra email when scheduled pipelines fail
+.failure_notification_workflow:
+  stage: notify
+  rules:
+    - if: '$SMITH_CI_FAILURE_EMAIL_RECIPIENTS != "" && ($CI_PIPELINE_SOURCE == "schedule" || $CI_PIPELINE_SOURCE == "web")'
+      when: on_failure
 
 ####
 # Templates
@@ -167,10 +175,12 @@ stages:
     # Takes Caliper files from previous jobs and performs benchmark analysis
     - echo -e "section_start:$(date +%s):comparison\r\e[0K
       Comparison Build ${CI_PROJECT_NAME}"
-    - ls ${SPOT_DIR}
-    - ls ${SPOT_DIR} | wc -l
     - ${ALLOC_COMMAND} python3 scripts/llnl/compare_benchmarks.py --current-cali-dir ${SPOT_DIR} --verbose
     - echo -e "section_end:$(date +%s):comparison\r\e[0K"
+
+.failure_notification_script:
+  script:
+    - python3 scripts/gitlab/notify_failure.py
 
 # This is where jobs are included for each system
 include:

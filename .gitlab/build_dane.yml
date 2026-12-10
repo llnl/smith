@@ -156,3 +156,11 @@ dane-comparison:
     ALLOC_NODES: "1"
     ALLOC_TIME: "30"
   extends: .comparison_build_on_dane
+
+# Send failure notifications from Dane
+notify-failure:
+  variables:
+    ALLOC_NODES: "1"
+    ALLOC_TIME: "15"
+    ALLOC_DEADLINE: "60"
+  extends: [.failure_notification_script, .on_dane, .failure_notification_workflow]
