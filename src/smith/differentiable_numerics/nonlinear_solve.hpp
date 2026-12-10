@@ -39,7 +39,7 @@ static constexpr size_t invalid_block_index = std::numeric_limits<size_t>::max()
 // r2 has unknowns a,b, in the ‘slots’ 3,0
 /// @param shape_disp The mesh-morphed shape displacement
 /// @param states The time varying states as inputs to the weak form
-/// @param params The fixed field parameters as inputs to the weak form
+/// @param params The parameter fields passed to the weak form and treated as differentiable inputs
 /// @param time_info Timestep information (time, dt, cycle)
 /// @param solver The nonlinear block solver used to solve the system of equations
 /// @param bc_managers Holds information about which degrees of freedom (DOFS)
@@ -55,7 +55,7 @@ std::vector<FieldState> block_solve(const std::vector<WeakForm*>& residual_evals
 /// @param residual_eval The weak form that defines the residual.
 /// @param shape_disp The mesh-morphed shape displacement.
 /// @param states The weak-form state inputs, including the primary unknown at @p unknown_state_index.
-/// @param params The fixed field parameters passed to the weak form.
+/// @param params The parameter fields passed to the weak form and treated as differentiable inputs.
 /// @param time_info Timestep information (time, dt, cycle).
 /// @param solver The nonlinear block solver used to solve the system.
 /// @param bcs Boundary conditions applied to the primary unknown field.

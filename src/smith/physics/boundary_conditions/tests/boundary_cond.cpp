@@ -90,6 +90,82 @@ TEST(BoundaryCond, DirectLocalDofs)
   }
 }
 
+// Verify a coefficient-free BC records its prescribed vector field and copies values from that field to the selected
+// component's constrained DOFs.
+TEST(BoundaryCond, PrescribedVectorField)
+{
+  MPI_Barrier(MPI_COMM_WORLD);
+  auto mesh = mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::TRIANGLE);
+  mfem::ParMesh par_mesh(MPI_COMM_WORLD, mesh);
+  FiniteElementState state(par_mesh, H1<1, 2>{});
+  FiniteElementState prescribed_field(state.space(), "prescribed_field");
+
+  BoundaryConditionManager bcs(par_mesh);
+  bcs.registerPrescribedField(prescribed_field, state.space());
+
+  mfem::Array<int> local_dofs(1);
+  local_dofs[0] = 0;
+  state.space().DofsToVDofs(1, local_dofs);
+  bcs.addEssential(local_dofs, state.space(), 1);
+  const auto prescribed_dofs = bcs.allEssentialTrueDofs();
+  prescribed_field.SetSubVector(prescribed_dofs, 2.0);
+
+  ASSERT_EQ(bcs.essentials().size(), 1);
+  EXPECT_FALSE(bcs.essentials()[0].hasCoefficient());
+  ASSERT_TRUE(bcs.prescribedFieldName());
+  EXPECT_EQ(*bcs.prescribedFieldName(), prescribed_field.name());
+
+  for (const auto& bc : bcs.essentials()) {
+    bc.setDofs(prescribed_field, state);
+  }
+  for (int dof : prescribed_dofs) {
+    EXPECT_DOUBLE_EQ(state[dof], prescribed_field[dof]);
+  }
+}
+
+TEST(BoundaryCond, PrescribedFieldTakesPrecedenceOnOverlappingDofs)
+{
+  MPI_Barrier(MPI_COMM_WORLD);
+  auto mesh = mfem::Mesh::MakeCartesian2D(2, 2, mfem::Element::TRIANGLE);
+  mfem::ParMesh par_mesh(MPI_COMM_WORLD, mesh);
+  FiniteElementState state(par_mesh, H1<1>{});
+  auto prescribed_field = std::make_shared<FiniteElementState>(state.space(), "prescribed_field");
+  *prescribed_field = 2.0;
+  auto coefficient = std::make_shared<mfem::ConstantCoefficient>(1.0);
+
+  mfem::Array<int> local_dofs;
+  for (int local_dof = 0; local_dof < state.space().GetVSize(); ++local_dof) {
+    if (state.space().GetLocalTDofNumber(local_dof) >= 0) {
+      local_dofs.Append(local_dof);
+      break;
+    }
+  }
+  ASSERT_EQ(local_dofs.Size(), 1);
+
+  // Exercise both registration orders: precedence must depend on BC type, not insertion order.
+  BoundaryConditionManager field_then_coefficient(par_mesh);
+  field_then_coefficient.addEssential(local_dofs, state.space());
+  field_then_coefficient.addEssential(local_dofs, coefficient, state.space());
+  state = 0.0;
+  field_then_coefficient.applyBoundaryConditions(0.0, prescribed_field, state);
+  const auto& field_then_coefficient_dofs = field_then_coefficient.prescribedFieldTrueDofs();
+  ASSERT_EQ(field_then_coefficient_dofs.Size(), 1);
+  for (int dof : field_then_coefficient_dofs) {
+    EXPECT_DOUBLE_EQ(state[dof], (*prescribed_field)[dof]);
+  }
+
+  BoundaryConditionManager coefficient_then_field(par_mesh);
+  coefficient_then_field.addEssential(local_dofs, coefficient, state.space());
+  coefficient_then_field.addEssential(local_dofs, state.space());
+  state = 0.0;
+  coefficient_then_field.applyBoundaryConditions(0.0, prescribed_field, state);
+  const auto& coefficient_then_field_dofs = coefficient_then_field.prescribedFieldTrueDofs();
+  ASSERT_EQ(coefficient_then_field_dofs.Size(), 1);
+  for (int dof : coefficient_then_field_dofs) {
+    EXPECT_DOUBLE_EQ(state[dof], (*prescribed_field)[dof]);
+  }
+}
+
 TEST(BoundaryCondHelper, ElementAttributeDofListScalar)
 {
   MPI_Barrier(MPI_COMM_WORLD);
