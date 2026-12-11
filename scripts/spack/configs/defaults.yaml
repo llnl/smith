@@ -29,13 +29,16 @@ packages:
     - spec: "~shared~mpi"
   mfem:
     require:
-    - spec: "cxxstd=17"
+    - spec: "cxxstd=20"
   raja:
     require:
     - spec: "~shared~examples~exercises"
   strumpack:
     require:
     - spec: "~cuda~rocm"
+  sundials:
+    require:
+    - spec: "~examples~examples-install+static~shared"
   tribol:
     require:
     - spec: "~examples~tests"
@@ -84,8 +87,6 @@ packages:
       when: "+shared+caliper"
     - spec: "^adiak+shared"
       when: "+shared+adiak"
-    - spec: "^sundials+shared"
-      when: "+shared+sundials"
     ########
     # Static
     ########
@@ -97,5 +98,3 @@ packages:
       when: "~shared+caliper"
     - spec: "^adiak~shared"
       when: "~shared+adiak"
-    - spec: "^sundials~shared"
-      when: "~shared+sundials"

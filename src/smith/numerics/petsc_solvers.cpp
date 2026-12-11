@@ -418,7 +418,7 @@ void PetscGAMGSolver::SetupNearNullSpace()
   const mfem::FiniteElementCollection* fec = fespace_->FEColl();
   bool h1space = dynamic_cast<const mfem::H1_FECollection*>(fec);
   if (h1space) {
-    PetscInt sdim = fespace_->GetParMesh()->SpaceDimension();
+    int sdim = fespace_->GetParMesh()->SpaceDimension();
     int vdim = fespace_->GetVDim();
 
     SLIC_DEBUG_ROOT("PetscGAMGSolver::SetupNearNullSpace(...) - Setting up near null space");
@@ -1044,8 +1044,8 @@ void PetscNewtonSolver::Mult(const mfem::Vector& b, mfem::Vector& x) const
   if (is_set) {
     Mat A;
     PetscInt nheight, nwidth;
-    int oheight = B->GlobalSize();
-    int owidth = X->GlobalSize();
+    PetscInt oheight = B->GlobalSize();
+    PetscInt owidth = X->GlobalSize();
     PetscCallAbort(GetComm(), KSPGetOperators(ksp, &A, nullptr));
     PetscCallAbort(GetComm(), MatGetSize(A, &nheight, &nwidth));
     if (nheight != oheight || nwidth != owidth) {
