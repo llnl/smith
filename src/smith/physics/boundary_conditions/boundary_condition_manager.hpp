@@ -79,6 +79,13 @@ class BoundaryConditionManager {
   }
 
   /**
+   * @brief Count the essential true DOFs owned across a communicator
+   * @param[in] comm Communicator shared by the boundary-condition managers
+   * @note This is collective. Every rank must call it, including ranks with no essential true DOFs.
+   */
+  int globalEssentialTrueDofCount(MPI_Comm comm) const;
+
+  /**
    * @brief Returns all the local degrees of freedom associated with all the essential BCs
    * @return A const reference to the list of local DOF indices, without duplicates and sorted
    */
