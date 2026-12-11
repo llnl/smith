@@ -34,6 +34,14 @@ smith_add_executable(NAME       lce_rotating_director_buckling
                      OUTPUT_DIR ${EXAMPLE_OUTPUT_DIRECTORY}
                      DEPENDS_ON smith)
 
+smith_add_executable(NAME       lce_split_cylinder
+                     SOURCES    lce_split_cylinder.cpp
+                                cylinder_twist.hpp
+                                thermoelastic_material.hpp
+                                zhang_lce_material.hpp
+                     OUTPUT_DIR ${EXAMPLE_OUTPUT_DIRECTORY}
+                     DEPENDS_ON smith)
+
 smith_add_executable(NAME       lce_parameter_identifiability
                      SOURCES    LCEParameterIdentifiability.cpp
                                 thermoelastic_material.hpp
@@ -47,13 +55,27 @@ install(
         constrained_temperature_stress.cpp
         lce_bilayer_buckling.cpp
         lce_rotating_director_buckling.cpp
+        lce_split_cylinder.cpp
+        cylinder_twist.hpp
+        lce_constraint.csv
+        README_split_cylinder.md
         LCEParameterIdentifiability.cpp
         thermoelastic_material.hpp
+        zhang_lce_material.hpp
     DESTINATION
         examples/smith/Kevin
 )
 
 if(SMITH_ENABLE_TESTS)
+    add_subdirectory(tests)
+    blt_add_test(NAME          lce_split_cylinder_smoke
+                 COMMAND       lce_split_cylinder --steps 2 --high-temperature 301
+                               --output-prefix lce_split_cylinder_smoke
+                 NUM_MPI_TASKS 1)
+    blt_add_test(NAME          lce_split_cylinder_zhang_smoke
+                 COMMAND       lce_split_cylinder --lce-model zhang --steps 2 --high-temperature 301
+                               --output-prefix lce_split_cylinder_zhang_smoke
+                 NUM_MPI_TASKS 1)
     blt_add_test(NAME          prescribed_temperature_mechanics
                  COMMAND       prescribed_temperature_mechanics
                  NUM_MPI_TASKS 1)
