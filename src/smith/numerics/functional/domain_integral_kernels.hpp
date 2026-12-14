@@ -327,8 +327,7 @@ void action_of_gradient_kernel(const double* dU, double* dR, derivatives_type* q
  * @param[in] num_elements The number of elements in the mesh
  */
 template <mfem::Geometry::Type g, typename test, typename trial, int Q, typename derivatives_type>
-void element_gradient_kernel(axom::ArrayView<double, 3, detail::host_memory_space> dK,
-                             derivatives_type* qf_derivatives,
+void element_gradient_kernel(axom::ArrayView<double, 3, detail::host_memory_space> dK, derivatives_type* qf_derivatives,
                              std::size_t num_elements)
 {
   // quantities of interest have no flux term, so we pad the derivative
