@@ -55,7 +55,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
 
     version("main", branch="main")
     version("develop", branch="develop")
-    version("0.1.0", tag="v0.1.0", commit="cbe2e173eb1cbc36525ba454a386e4fe0b7e6440")
+    version("0.2.0", commit="37c51c38d144276cf00cbe6ac37de126746cb148")
+    version("0.1.0", commit="cbe2e173eb1cbc36525ba454a386e4fe0b7e6440")
 
     # -----------------------------------------------------------------------
     # Variants
@@ -78,10 +79,14 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
             description="Build with caliper")
     variant("enzyme", default=False, sticky=True,
             description="Enable Enzyme Automatic Differentiation Framework")
+    variant("int64", default=True, sticky=True,
+            description="Build TPLs with 64-bit integer support")
     variant("petsc", default=True, sticky=True,
             description="Enable PETSc support")
     variant("raja", default=True, sticky=True,
             description="Build with portable kernel execution support")
+    variant("arpack", default=False, sticky=True,
+            description="Build SLEPc with ARPACK support")
     variant("slepc", default=True, sticky=True,
             description="Enable SLEPc integration")
     variant("strumpack", default=True, sticky=True,
@@ -126,8 +131,7 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
         depends_on("py-sphinx")
 
     with when("+sundials"):
-        # MFEM is deprecating the monitoring support with sundials v6.0 and later
-        depends_on("sundials+hypre~trilinos~monitoring~examples~examples-install+static~shared~petsc")
+        depends_on("sundials@6:")
         depends_on("sundials+asan", when="+asan")
 
     depends_on("mfem+netcdf+metis+superlu-dist+lapack+mpi")
@@ -146,15 +150,24 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
     depends_on("netcdf-c")
 
     depends_on("hypre@2.26.0:~superlu-dist+mpi")
+    depends_on("hypre+int64", when="+int64~cuda~rocm")
+    depends_on("hypre+mixedint", when="+int64+cuda")
+    depends_on("hypre+mixedint", when="+int64+rocm")
+    depends_on("hypre~int64", when="~int64")
 
     with when("+petsc"):
         depends_on("petsc~mmg+metis fflags=-ffree-line-length-none")
+        depends_on("petsc+int64", when="+int64")
+        depends_on("petsc~int64", when="~int64")
         depends_on("petsc+strumpack", when="+strumpack")
         depends_on("petsc~strumpack", when="~strumpack")
         depends_on("petsc+openmp", when="+openmp")
         depends_on("petsc~openmp", when="~openmp")
-        depends_on("slepc+arpack", when="+slepc")
-        depends_on("arpack-ng", when="+slepc")
+
+        with when("+slepc"):
+            depends_on("slepc")
+            depends_on("slepc+arpack", when="+arpack")
+            depends_on("arpack-ng", when="+arpack")
 
     with when("+tribol"):
         depends_on("tribol")
@@ -201,6 +214,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
         depends_on("caliper cxxflags='-pthread'", when="+cuda ^caliper~shared")
 
     depends_on("superlu-dist@8.1.2")
+    depends_on("superlu-dist+int64", when="+int64")
+    depends_on("superlu-dist~int64", when="~int64")
 
     # The optional slate dependency is not handled in the MFEM spack package
     with when("+strumpack"):
@@ -268,6 +283,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
     conflicts("+openmp", when="+rocm")
     conflicts("~umpire", when="+raja", msg="Axom requires both raja and umpire in order to properly set CAMP_DIR.")
     conflicts("~petsc", when="+slepc", msg="PETSc must be built when building with SLEPc!")
+    conflicts("~slepc", when="+arpack", msg="SLEPc must be built when building with ARPACK!")
+    conflicts("+arpack", when="+int64", msg="ARPACK support is not compatible with 64-bit integer TPLs.")
 
     conflicts("+cuda", when="+rocm")
     conflicts("cuda_arch=none", when="+cuda", msg="CUDA architecture is required")
@@ -501,6 +518,8 @@ class Smith(CachedCMakePackage, CudaPackage, ROCmPackage):
         if spec.satisfies("^arpack-ng"):
             dep_dir = get_spec_path(spec, "arpack-ng", path_replacements)
             entries.append(cmake_cache_path("ARPACK_DIR", dep_dir))
+        else:
+            entries.append("# ARPACK not built\n")
 
         # optional tpls
         for dep in ("adiak", "amgx", "caliper", "enzyme", "petsc", "raja", "slepc",

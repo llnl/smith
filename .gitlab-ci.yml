@@ -17,6 +17,16 @@ variables:
   ALLOC_BANK: eng
   SPOT_DIR: ${BUILD_ROOT}/califiles
 
+workflow:
+  auto_cancel:
+    on_new_commit: none
+  rules:
+    # Cancel stale branch pipelines, but keep default branch pipelines for bisecting regressions.
+    - if: '$CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH && $CI_COMMIT_BRANCH != "main" && $CI_COMMIT_BRANCH != "develop"'
+      auto_cancel:
+        on_new_commit: interruptible
+    - when: always
+
 # Whether and how to update uberenv
 .run_update_uberenv: &run_update_uberenv |
   [[ -n "${UPDATE_UBERENV}" ]] && ./scripts/gitlab/update-uberenv.sh "${UPDATE_UBERENV}"
@@ -33,6 +43,7 @@ stages:
 # NOTE: When you add a new workflow, remember to add it to this `if` statement!
 .src_workflow:
   stage: src
+  interruptible: true
   rules:
     - if: $SMITH_CI_WORKFLOW_TYPE != "examples" &&
           $SMITH_CI_WORKFLOW_TYPE != "tpl" &&
