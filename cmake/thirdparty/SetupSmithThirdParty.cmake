@@ -77,33 +77,19 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     #------------------------------------------------------------------------------
     # Camp
     #------------------------------------------------------------------------------
-    if (NOT CAMP_DIR)
-        message(FATAL_ERROR "CAMP_DIR is required.")
-    endif()
-
-    smith_assert_is_directory(DIR_VARIABLE CAMP_DIR)
-
-    find_dependency(camp REQUIRED PATHS "${CAMP_DIR}")
-
-    smith_assert_find_succeeded(PROJECT_NAME Camp
-                                TARGET       camp
-                                DIR_VARIABLE CAMP_DIR)
-    message(STATUS "Camp support is ON")
-    set(CAMP_FOUND TRUE)
+    smith_find_package(NAME         camp
+                       PROJECT_NAME Camp
+                       TARGET       camp
+                       DIR_VARIABLE CAMP_DIR)
 
     #------------------------------------------------------------------------------
     # Umpire
     #------------------------------------------------------------------------------
     if(UMPIRE_DIR)
-        smith_assert_is_directory(DIR_VARIABLE UMPIRE_DIR)
-        find_dependency(umpire REQUIRED PATHS "${UMPIRE_DIR}")
-
-        smith_assert_find_succeeded(PROJECT_NAME Umpire
-                                    TARGET       umpire
-                                    DIR_VARIABLE UMPIRE_DIR)
-
-        message(STATUS "Umpire support is ON")
-        set(UMPIRE_FOUND TRUE)
+        smith_find_package(NAME         umpire
+                           PROJECT_NAME Umpire
+                           TARGET       umpire
+                           DIR_VARIABLE UMPIRE_DIR)
     else()
         message(STATUS "Umpire support is OFF")
         set(UMPIRE_FOUND FALSE)
@@ -113,30 +99,13 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     # RAJA
     #------------------------------------------------------------------------------
     if(RAJA_DIR)
-        smith_assert_is_directory(DIR_VARIABLE RAJA_DIR)
-        find_dependency(RAJA REQUIRED PATHS ${RAJA_DIR})
-        smith_assert_find_succeeded(PROJECT_NAME RAJA
-                                    TARGET       RAJA
-                                    DIR_VARIABLE RAJA_DIR)
-        message(STATUS "RAJA support is ON")
-        set(RAJA_FOUND TRUE)
+        smith_find_package(NAME         RAJA
+                           PROJECT_NAME RAJA
+                           TARGET       RAJA
+                           DIR_VARIABLE RAJA_DIR)
     else()
         message(STATUS "RAJA support is OFF")
         set(RAJA_FOUND FALSE)
-    endif()
-
-    #------------------------------------------------------------------------------
-    # Conduit (found via Axom)
-    #------------------------------------------------------------------------------
-    if(NOT CONDUIT_DIR)
-        MESSAGE(FATAL_ERROR "Could not find Conduit. Conduit requires explicit CONDUIT_DIR.")
-    endif()
-
-    #------------------------------------------------------------------------------
-    # HDF5 (found via Axom)
-    #------------------------------------------------------------------------------
-    if (NOT HDF5_DIR)
-        MESSAGE(FATAL_ERROR "Could not find HDF5. HDF5 requires explicit HDF5_DIR.")
     endif()
 
     #------------------------------------------------------------------------------
@@ -206,13 +175,11 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     # Enzyme
     #------------------------------------------------------------------------------
     if (ENZYME_DIR)
-        smith_assert_is_directory(DIR_VARIABLE ENZYME_DIR)
         set(Enzyme_ROOT ${ENZYME_DIR} CACHE PATH "")
-        find_dependency(Enzyme REQUIRED)
-
-        smith_assert_find_succeeded(PROJECT_NAME Enzyme
-                                    TARGET       ClangEnzymeFlags
-                                    DIR_VARIABLE ENZYME_DIR)
+        smith_find_package(NAME         Enzyme
+                           PROJECT_NAME Enzyme
+                           TARGET       ClangEnzymeFlags
+                           DIR_VARIABLE ENZYME_DIR)
 
         message(STATUS "Checking for Target 'ClangEnzymeFlags' plugin target exists..")
         get_target_property(_clangenzyme_opts ClangEnzymeFlags INTERFACE_COMPILE_OPTIONS)
@@ -228,9 +195,6 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         else()
             message(STATUS "Skipped check. `ClangEnzymeFlags` target does not reference another target")
         endif()
-
-        message(STATUS "Enzyme support is ON")
-        set(ENZYME_FOUND TRUE)
     else()
         message(STATUS "Enzyme support is OFF")
         set(ENZYME_FOUND FALSE)
@@ -309,7 +273,6 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
             set(MFEM_USE_SUPERLU ON CACHE BOOL "")
         endif()
         if(STRUMPACK_DIR)
-            smith_assert_is_directory(DIR_VARIABLE STRUMPACK_DIR)
             set(MFEM_USE_STRUMPACK ON CACHE BOOL "")
             # Since we manually find strumpack before MFEM, we must manually find hip-related packages
             if (SMITH_ENABLE_HIP)
@@ -319,11 +282,11 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
                 find_package(hipsparse REQUIRED)
                 find_package(rocthrust REQUIRED)
             endif()
-            find_dependency(strumpack CONFIG
-                            PATHS "${STRUMPACK_DIR}"
-                                  "${STRUMPACK_DIR}/lib/cmake/STRUMPACK"
-                                  "${STRUMPACK_DIR}/lib64/cmake/STRUMPACK")
-            set(STRUMPACK_FOUND TRUE)
+            smith_find_package(NAME          strumpack
+                               PROJECT_NAME  STRUMPACK
+                               TARGET        STRUMPACK::strumpack
+                               DIR_VARIABLE  STRUMPACK_DIR
+                               PATH_SUFFIXES lib/cmake/STRUMPACK lib64/cmake/STRUMPACK)
             set(STRUMPACK_REQUIRED_PACKAGES "MPI" "MPI_Fortran" "ParMETIS" "METIS"
                 "ScaLAPACK" CACHE STRING
                 "Additional packages required by STRUMPACK.")
@@ -400,9 +363,10 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
 
         # Patch the mfem target with the correct include directories
         get_target_property(_mfem_includes mfem INCLUDE_DIRECTORIES)
-        target_include_directories(mfem SYSTEM INTERFACE ${_mfem_includes})
-        target_include_directories(mfem SYSTEM INTERFACE $<BUILD_INTERFACE:${SMITH_SOURCE_DIR}>)
-        target_include_directories(mfem SYSTEM INTERFACE $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/mfem>)
+        target_include_directories(mfem SYSTEM BEFORE INTERFACE
+            ${_mfem_includes}
+            $<BUILD_INTERFACE:${SMITH_SOURCE_DIR}>
+            $<BUILD_INTERFACE:${CMAKE_BINARY_DIR}/mfem>)
 
         # Restore flags and apply asan to mfem target directly
         if(APPLE AND ENABLE_ASAN)
@@ -422,19 +386,51 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         set(MFEM_BUILT_WITH_CMAKE TRUE)
     endif()
 
+    if (NOT TARGET mfem)
+        message(FATAL_ERROR "MFEM target not found")
+    endif()
+
+    # When both MFEM and Strumpack are on, MFEM adds the Fortran
+    # MPI library/directory but in some cases Spack cannot determine
+    # the correct MPI lib directory. This guards against that.
+    # https://github.com/spack/spack/issues/24685
+    if(STRUMPACK_FOUND)
+        list(GET MPI_C_LIBRARIES 0 _first_mpi_lib)
+        get_filename_component(_mpi_lib_dir ${_first_mpi_lib} DIRECTORY)
+    
+        message(STATUS "Adding MPI link directory to mfem target")
+        target_link_directories(mfem BEFORE INTERFACE ${_mpi_lib_dir})
+        if (ENABLE_FORTRAN AND DEFINED ENV{SYS_TYPE} AND "$ENV{SYS_TYPE}" STREQUAL "toss_4_x86_64_ib_cray")
+            message(STATUS "Adding MPI Fortran library to mfem target")
+            target_link_libraries(mfem INTERFACE "-lmpifort")
+        endif()
+    endif()
+
+    # MFEM omits ARPACK from its exported link interface.
+    if(ARPACK_FOUND)
+        target_link_libraries(mfem INTERFACE arpack)
+    endif()
+
+    # Prevent unhelpful warnings by removing duplicate rpaths set in MFEM's config.mk MFEM_EXT_LIBS
+    if(APPLE)
+        get_target_property(_link_str mfem INTERFACE_LINK_LIBRARIES)
+        separate_arguments(_link_list UNIX_COMMAND "${_link_str}")
+        list(REMOVE_DUPLICATES _link_list)
+        set_target_properties(mfem PROPERTIES INTERFACE_LINK_LIBRARIES "${_link_list}")
+        unset(_link_str)
+        unset(_link_libs)
+    endif()
+
     #------------------------------------------------------------------------------
     # Axom
     #------------------------------------------------------------------------------
     if(NOT SMITH_ENABLE_CODEVELOP)
         message(STATUS "Using installed Axom")
-        smith_assert_is_directory(DIR_VARIABLE AXOM_DIR)
-
-        find_dependency(axom REQUIRED PATHS "${AXOM_DIR}/lib/cmake")
-
-        smith_assert_find_succeeded(PROJECT_NAME Axom
-                                    TARGET       axom
-                                    DIR_VARIABLE AXOM_DIR)
-        message(STATUS "Axom support is ON")
+        smith_find_package(NAME          axom
+                           PROJECT_NAME  Axom
+                           TARGET        axom
+                           DIR_VARIABLE  AXOM_DIR
+                           PATH_SUFFIXES lib/cmake)
 
         #
         # Check for optional Axom headers that are required for Smith
@@ -525,6 +521,23 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         set(ENABLE_FORTRAN ON CACHE BOOL "" FORCE)
     endif()
 
+    #------------------------------------------------------------------------------
+    # Conduit (found via Axom)
+    #------------------------------------------------------------------------------
+    if(CONDUIT_DIR AND AXOM_FOUND)
+        set(CONDUIT_FOUND TRUE)
+    else()
+        MESSAGE(FATAL_ERROR "Could not find Conduit. Conduit is found via Axom.")
+    endif()
+
+    #------------------------------------------------------------------------------
+    # HDF5 (found via Axom)
+    #------------------------------------------------------------------------------
+    if (HDF5_DIR AND AXOM_FOUND)
+        set(HDF5_FOUND TRUE)
+    else()
+        MESSAGE(FATAL_ERROR "Could not find HDF5. HDF5 is found via Axom.")
+    endif()
 
     #------------------------------------------------------------------------------
     # Submodule Third Party Libraries
@@ -532,7 +545,7 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     # These are included in the regular build of Smith due to the close and
     # tied development cycles.
     #------------------------------------------------------------------------------
-    
+
 
     #---------------------------
     # ContinuationSolvers
@@ -601,15 +614,12 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
         set(TRIBOL_FOUND FALSE)
     elseif(TRIBOL_DIR)
         message(STATUS "Enabling pre-built Tribol in '${TRIBOL_DIR}'" )
-        smith_assert_is_directory(DIR_VARIABLE TRIBOL_DIR)
-
-        find_dependency(tribol REQUIRED PATHS "${TRIBOL_DIR}/lib/cmake")
-
-        smith_assert_find_succeeded(PROJECT_NAME Tribol
-                                    TARGET       tribol
-                                    DIR_VARIABLE TRIBOL_DIR)
+        smith_find_package(NAME          tribol
+                           PROJECT_NAME  Tribol
+                           TARGET        tribol
+                           DIR_VARIABLE  TRIBOL_DIR
+                           PATH_SUFFIXES lib/cmake)
         blt_convert_to_system_includes(TARGET tribol)
-        set(TRIBOL_FOUND TRUE)
     else()
         set(TRIBOL_ENABLE_DOCS  OFF CACHE BOOL "")
         set(TRIBOL_ENABLE_TESTS OFF CACHE BOOL "")
@@ -655,90 +665,6 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
 
     message(STATUS "Tribol support is " ${TRIBOL_FOUND})
 
-
-    #---------------------------------------------------------------------------
-    # Remove non-existant INTERFACE_INCLUDE_DIRECTORIES from imported targets
-    # to work around CMake error
-    #---------------------------------------------------------------------------
-    set(_imported_targets
-        axom
-        axom::mfem
-        conduit
-        conduit::conduit_mpi
-        conduit::conduit
-        conduit_relay_mpi
-        conduit_relay_mpi_io
-        conduit_blueprint
-        conduit_blueprint_mpi
-        mfem
-        tribol::mfem)
-
-    foreach(_target ${_imported_targets})
-        if(TARGET ${_target})
-            get_target_property(_dirs ${_target} INTERFACE_INCLUDE_DIRECTORIES)
-            set(_existing_dirs)
-            foreach(_dir ${_dirs})
-                if("${_dir}" MATCHES "^\\$<" OR IS_DIRECTORY "${_dir}")
-                    list(APPEND _existing_dirs "${_dir}")
-                endif()
-            endforeach()
-            if(_existing_dirs)
-                if(NOT "${_existing_dirs}" STREQUAL "${_dirs}")
-                    message(STATUS "Removed non-existant include directories from target '${_target}'")
-                endif()
-                set_target_properties(${_target} PROPERTIES
-                                      INTERFACE_INCLUDE_DIRECTORIES "${_existing_dirs}" )
-            endif()
-        endif()
-    endforeach()
-
-    # When both MFEM and Strumpack are on, MFEM adds the Fortran
-    # MPI library/directory but in some cases Spack cannot determine
-    # the correct MPI lib directory. This guards against that.
-    # https://github.com/spack/spack/issues/24685
-    set(_mfem_targets
-        mfem
-        axom::mfem
-        tribol::mfem)
-    if(STRUMPACK_FOUND)
-        list(GET MPI_C_LIBRARIES 0 _first_mpi_lib)
-        get_filename_component(_mpi_lib_dir ${_first_mpi_lib} DIRECTORY)
-    
-        foreach(_target ${_mfem_targets})
-            if(TARGET ${_target})
-                message(STATUS "Adding MPI link directory to target [${_target}]")
-                target_link_directories(${_target} BEFORE INTERFACE ${_mpi_lib_dir})
-                if (ENABLE_FORTRAN AND DEFINED ENV{SYS_TYPE} AND "$ENV{SYS_TYPE}" STREQUAL "toss_4_x86_64_ib_cray")
-                    target_link_libraries(${_target} INTERFACE "-lmpifort")
-                endif()
-            endif()
-        endforeach()
-    endif()
-
-    # SLEPc requires ARPACK, but MFEM omits it from its exported link interface.
-    if(ARPACK_FOUND)
-        foreach(_target ${_mfem_targets})
-            if(TARGET ${_target})
-                target_link_libraries(${_target} INTERFACE arpack)
-            endif()
-        endforeach()
-    endif()
-
-    # Prevent unhelpful warnings by removing duplicate rpaths set in MFEM's config.mk MFEM_EXT_LIBS
-    if(APPLE)
-        foreach(_target ${_mfem_targets})
-            if(TARGET ${_target})
-                get_target_property(_link_str ${_target} INTERFACE_LINK_LIBRARIES)
-                separate_arguments(_link_list UNIX_COMMAND "${_link_str}")
-                list(REMOVE_DUPLICATES _link_list)
-                set_target_properties(${_target} PROPERTIES INTERFACE_LINK_LIBRARIES "${_link_list}")
-            endif()
-        endforeach()
-        unset(_link_str)
-        unset(_link_libs)
-    endif()
-    unset(_mfem_targets)
-
     # Restore cleared Adiak/Caliper directories, reason at top of file.
     set(ADIAK_DIR ${_adiak_dir} CACHE PATH "" FORCE)
     set(CALIPER_DIR ${_caliper_dir} CACHE PATH "" FORCE)
@@ -752,14 +678,10 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     endif()
 
     if(ADIAK_DIR AND SMITH_ENABLE_PROFILING)
-        smith_assert_is_directory(DIR_VARIABLE ADIAK_DIR)
-
-        find_dependency(adiak REQUIRED PATHS "${ADIAK_DIR}")
-        smith_assert_find_succeeded(PROJECT_NAME Adiak
-                                    TARGET       adiak::adiak
-                                    DIR_VARIABLE ADIAK_DIR)
-        message(STATUS "Adiak support is ON")
-        set(ADIAK_FOUND TRUE)
+        smith_find_package(NAME         adiak
+                           PROJECT_NAME Adiak
+                           TARGET       adiak::adiak
+                           DIR_VARIABLE ADIAK_DIR)
     else()
         message(STATUS "Adiak support is OFF")
         set(ADIAK_FOUND FALSE)
@@ -787,12 +709,10 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
             endif() 
         endif()
 
-        find_dependency(caliper REQUIRED PATHS "${CALIPER_DIR}")
-        smith_assert_find_succeeded(PROJECT_NAME Caliper
-                                    TARGET       caliper
-                                    DIR_VARIABLE CALIPER_DIR)
-        message(STATUS "Caliper support is ON")
-        set(CALIPER_FOUND TRUE)
+        smith_find_package(NAME         caliper
+                           PROJECT_NAME Caliper
+                           TARGET       caliper
+                           DIR_VARIABLE CALIPER_DIR)
     else()
         message(STATUS "Caliper support is OFF")
         set(CALIPER_FOUND FALSE)
