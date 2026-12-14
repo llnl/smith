@@ -15,9 +15,9 @@ permissions:
   contents: read
 
 env:
-  CLANG_DOCKER_IMAGE: seracllnl/tpls:clang-19_09-04-26_01h-36m
+  CLANG_DOCKER_IMAGE: seracllnl/tpls:clang-19_12-01-26_19h-20m
   CUDA_DOCKER_IMAGE: seracllnl/tpls:cuda-12_01-09-26_02h-37m
-  GCC_DOCKER_IMAGE: seracllnl/tpls:gcc-14_09-04-26_01h-30m
+  GCC_DOCKER_IMAGE: seracllnl/tpls:gcc-14_12-01-26_19h-20m
 
 jobs:
   # Hacky solution to reference env variables outside of `run` steps https://stackoverflow.com/a/74217028
