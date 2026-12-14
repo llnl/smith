@@ -23,6 +23,10 @@
 #include "smith/physics/solid_mechanics.hpp"
 #include "smith/physics/contact/contact_data.hpp"
 
+#ifdef SMITH_USE_TRIBOL
+#include "tribol/interface/mfem_tribol.hpp"
+#endif
+
 namespace smith {
 
 template <int order, int dim, typename parameters = Parameters<>,
@@ -120,17 +124,20 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
         *force = 0.0;
       }
     }
-    for (auto& [_, seed] : contact_interaction_force_adjoint_bcs_) {
-      if (seed) {
-        *seed = 0.0;
+    for (auto& [_, force_adjoint_bc] : contact_interaction_force_adjoint_bcs_) {
+      if (force_adjoint_bc) {
+        *force_adjoint_bc = 0.0;
       }
+    }
+    for (auto& [_, pressure] : contact_interaction_pressures_) {
+      *pressure = 0.0;
     }
     contact_.reset();
     double dt = 0.0;
     mfem::Vector p(contact_.numPressureDofs());
     p = 0.0;
     contact_.updateForcesAndJacobian(cycle, time, dt, BasePhysics::shapeDisplacement(), displacement_, p);
-    updateContactForceOutputs();
+    updateContactOutputs();
   }
 
   /// @brief Build the quasi-static operator corresponding to the total Lagrangian formulation
@@ -250,6 +257,73 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     contact_interaction_force_adjoint_bcs_.emplace(interaction_id, std::move(force_adjoint_bcs));
   }
 
+#ifdef SMITH_USE_TRIBOL
+  /**
+   * @brief Expose nodal penalty pressure as a scalar field on the parent mesh.
+   *
+   * Call after registering a nodal Energy Mortar interaction and before constructing a LiDO SmithStatic operator.
+   * Values away from the contact boundary are zero. This field is computed, not a contact unknown.
+   *
+   * @param interaction_id Identifier of the registered nodal penalty interaction.
+   */
+  void enableContactPressureOutput(int interaction_id)
+  {
+    const auto& interaction = contactInteraction(interaction_id);
+    SLIC_ERROR_ROOT_IF(interaction.getContactOptions().method != ContactMethod::EnergyMortar ||
+                           interaction.getContactOptions().enforcement != ContactEnforcement::Penalty,
+                       "Contact pressure output requires penalty Energy Mortar.");
+    SLIC_ERROR_ROOT_IF(contact_interaction_pressures_.contains(interaction_id),
+                       "Contact pressure output already enabled.");
+    auto pressure = std::make_unique<FiniteElementState>(StateManager::newState(
+        H1<order>{}, detail::addPrefix(name_, std::format("contact_pressure_{}", interaction_id)), mesh_->tag()));
+    *pressure = 0.0;
+    states_.push_back(pressure.get());
+    contact_interaction_pressures_.emplace(interaction_id, std::move(pressure));
+  }
+#endif
+
+  /// @overload
+  std::vector<std::string> stateNames() const override
+  {
+    auto names = SolidMechanicsBase::stateNames();
+    for (const auto& [interaction_id, _] : contact_interaction_pressures_) {
+      names.push_back(std::format("contact_pressure_{}", interaction_id));
+    }
+    return names;
+  }
+
+  /// @overload
+  const FiniteElementState& state(const std::string& state_name) const override
+  {
+    if (auto interaction_id = parseContactPressureId(state_name)) {
+      return *contact_interaction_pressures_.at(*interaction_id);
+    }
+    return SolidMechanicsBase::state(state_name);
+  }
+
+  /// @overload
+  void setState(const std::string& state_name, const FiniteElementState& value) override
+  {
+    if (auto interaction_id = parseContactPressureId(state_name)) {
+      *contact_interaction_pressures_.at(*interaction_id) = value;
+      return;
+    }
+    SolidMechanicsBase::setState(state_name, value);
+  }
+
+  /// @overload
+  void setAdjointLoad(std::unordered_map<std::string, const FiniteElementDual&> loads) override
+  {
+    SolidMechanicsBase::setAdjointLoad(loads);
+    contact_pressure_adjoint_loads_.clear();
+    for (const auto& [interaction_id, pressure] : contact_interaction_pressures_) {
+      auto load = loads.find(std::format("contact_pressure_{}", interaction_id));
+      if (load != loads.end()) {
+        contact_pressure_adjoint_loads_.emplace(interaction_id, std::make_unique<FiniteElementDual>(load->second));
+      }
+    }
+  }
+
   /// @overload
   std::vector<std::string> dualNames() const override
   {
@@ -300,7 +374,7 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
       const FiniteElementState checkpointed_displacement = this->loadCheckpointedState("displacement", cycle);
       double dt = this->getCheckpointedTimestep(cycle);
       contact_.updateForcesAndJacobian(cycle, time_, dt, BasePhysics::shapeDisplacement(), checkpointed_displacement);
-      updateContactForceOutputs();
+      updateContactOutputs();
 
       const auto interaction_id = parseContactInteractionForceId(dual_name);
       SLIC_ERROR_ROOT_IF(
@@ -338,7 +412,7 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     double dt = 0.0;
     mfem::HypreParVector p = pressure();
     contact_.updateForcesAndJacobian(cycle_, time_, dt, BasePhysics::shapeDisplacement(), displacement_, p);
-    updateContactForceOutputs();
+    updateContactOutputs();
 
     SolidMechanicsBase::completeSetup();
   }
@@ -433,7 +507,11 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     // solve the non-linear system resid = 0 and pressure * gap = 0
     nonlin_solver_->solve(augmented_solution);
     displacement_.Set(1.0, mfem::Vector(augmented_solution, 0, displacement_.Size()));
-    updateContactForceOutputs();
+    if (!contact_interaction_pressures_.empty()) {
+      // The final trial evaluated by the solver need not be the accepted solution whose pressure we expose.
+      contact_.updateForcesAndJacobian(cycle_, time_, dt, BasePhysics::shapeDisplacement(), displacement_);
+    }
+    updateContactOutputs();
   }
 
   /**
@@ -591,8 +669,8 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
 
     contact_.updateForcesAndJacobian(cycle_, time_, dt, BasePhysics::shapeDisplacement(), displacement_);
 
-    // If a QoI depends on per-interaction contact force duals, the dual-adjoint seeds define an additional contribution
-    // to the adjoint load:
+    // If a QoI depends on per-interaction contact force duals, their adjoint BCs contribute to the displacement
+    // adjoint load:
     //   dJ/du += (df_i/du)^T * dJ/df_i
     // Following SolidMechanics::setAdjointLoad() sign convention, displacement_adjoint_load_ stores the negative of the
     // provided dJ/du, so we subtract these contributions here.
@@ -601,6 +679,10 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     if (contact_force_load) {
       displacement_adjoint_load_.Add(-1.0, *contact_force_load);
       contact_.updateForcesAndJacobian(cycle_, time_, dt, BasePhysics::shapeDisplacement(), displacement_);
+    }
+    auto contact_pressure_load = computeContactPressureAdjointLoad("contact_pressure_adjoint_load");
+    if (contact_pressure_load) {
+      displacement_adjoint_load_.Add(-1.0, *contact_pressure_load);
     }
 #endif
 
@@ -640,6 +722,7 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
       // consumed one.
       contact_.updateForcesAndJacobian(cycle_ + 1, time_end_step_, dt, BasePhysics::shapeDisplacement(), displacement_);
     }
+    auto contact_pressure_shape_load = computeContactPressureAdjointLoad("contact_pressure_adjoint_shape_load");
 #endif
 
     auto drdshape =
@@ -657,13 +740,16 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     if (contact_force_shape_load) {
       shape_displacement_dual_.Add(1.0, *contact_force_shape_load);
     }
+    if (contact_pressure_shape_load) {
+      shape_displacement_dual_.Add(1.0, *contact_pressure_shape_load);
+    }
 #endif
 
     return BasePhysics::shapeDisplacementSensitivity();
   }
 
-  /// @brief Update the cached contact-force outputs from the current Tribol state
-  void updateContactForceOutputs()
+  /// @brief Update the cached contact force and pressure outputs from the current Tribol state
+  void updateContactOutputs()
   {
 #ifdef SMITH_USE_TRIBOL
     for (const auto& interaction : contact_.getContactInteractions()) {
@@ -672,11 +758,80 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
         const auto interaction_forces = interaction.forces();
         *it->second = interaction_forces;
       }
+      auto pressure_output = contact_interaction_pressures_.find(interaction.getInteractionId());
+      if (pressure_output != contact_interaction_pressures_.end()) {
+        auto pressure = interaction.pressure();
+        auto& parent_space = const_cast<mfem::ParFiniteElementSpace&>(pressure_output->second->space());
+        mfem::ParGridFunction parent_pressure(&parent_space);
+        parent_pressure = 0.0;
+        mfem::ParSubMesh::Transfer(pressure.gridFunction(), parent_pressure);
+        pressure_output->second->setFromGridFunction(parent_pressure);
+      }
     }
 #endif
   }
 
+  /**
+   * @brief Parses the interaction id from a contact pressure state name.
+   * @param state_name State name, with or without the physics module prefix.
+   * @return Interaction id if the name matches, or no value otherwise.
+   */
+  std::optional<int> parseContactPressureId(std::string_view state_name) const
+  {
+    const std::string normalized = detail::removePrefix(name_, std::string(state_name));
+    constexpr std::string_view prefix = "contact_pressure_";
+    if (!normalized.starts_with(prefix)) {
+      return std::nullopt;
+    }
+    return parseInteractionId(std::string_view(normalized).substr(prefix.size()));
+  }
+
 #ifdef SMITH_USE_TRIBOL
+  /**
+   * @brief Converts contact pressure adjoint loads into a displacement adjoint load.
+   * @param name Name for the resulting displacement dual.
+   * @return Combined load, or null if no contact pressure adjoint loads are nonzero.
+   */
+  std::unique_ptr<FiniteElementDual> computeContactPressureAdjointLoad(const std::string& name) const
+  {
+    std::unique_ptr<FiniteElementDual> load;
+    for (const auto& [interaction_id, pressure_adjoint_load] : contact_pressure_adjoint_loads_) {
+      // All ranks must follow the same path through the collective surface-space and Jacobian operations.
+      int local_nonzero = pressure_adjoint_load->Norml2() != 0.0;
+      int global_nonzero = 0;
+      MPI_Allreduce(&local_nonzero, &global_nonzero, 1, MPI_INT, MPI_MAX, pressure_adjoint_load->comm());
+      if (global_nonzero == 0) {
+        continue;
+      }
+      const auto& interaction = contactInteraction(interaction_id);
+      auto jacobian = tribol::getMfemContactPressureJacobian(interaction_id);
+      SLIC_ERROR_ROOT_IF(!jacobian, "Nodal penalty pressure Jacobian is unavailable.");
+      auto& parent_space = const_cast<mfem::ParFiniteElementSpace&>(pressure_adjoint_load->space());
+      auto& surface_space = interaction.pressureSpace();
+      mfem::ParGridFunction parent_pressure_adjoint_load(&parent_space), surface_pressure_adjoint_load(&surface_space);
+      parent_pressure_adjoint_load.SetFromTrueDofs(*pressure_adjoint_load);
+      mfem::ParSubMesh::Transfer(parent_pressure_adjoint_load, surface_pressure_adjoint_load);
+      mfem::Vector surface_true_pressure_adjoint_load;
+      surface_pressure_adjoint_load.GetTrueDofs(surface_true_pressure_adjoint_load);
+      FiniteElementDual contribution(displacement_.space(), name);
+      contribution = 0.0;
+      jacobian->MultTranspose(surface_true_pressure_adjoint_load, contribution);
+      if (!load) {
+        load = std::make_unique<FiniteElementDual>(displacement_.space(), name);
+        *load = 0.0;
+      }
+      load->Add(1.0, contribution);
+    }
+    return load;
+  }
+#endif
+
+#ifdef SMITH_USE_TRIBOL
+  /**
+   * @brief Converts contact force adjoint BCs into a displacement adjoint load.
+   * @param name Name for the resulting displacement dual.
+   * @return Combined load, or null if no contact force adjoint BCs are nonzero.
+   */
   std::unique_ptr<FiniteElementDual> computeContactForceDualAdjointLoad(const std::string& name) const
   {
     if (contact_interaction_force_adjoint_bcs_.empty()) {
@@ -685,25 +840,25 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
 
     auto contact_force_load = std::make_unique<FiniteElementDual>(displacement_.space(), name);
     *contact_force_load = 0.0;
-    bool has_nonzero_seed = false;
+    bool has_nonzero_force_adjoint_bc = false;
 
-    for (const auto& [interaction_id, force_seed] : contact_interaction_force_adjoint_bcs_) {
-      if (!force_seed || norm(*force_seed) == 0.0) {
+    for (const auto& [interaction_id, force_adjoint_bc] : contact_interaction_force_adjoint_bcs_) {
+      if (!force_adjoint_bc || norm(*force_adjoint_bc) == 0.0) {
         continue;
       }
 
-      has_nonzero_seed = true;
+      has_nonzero_force_adjoint_bc = true;
       const auto interaction_J = contactInteraction(interaction_id).jacobianContribution();
       auto* J00 = dynamic_cast<mfem::HypreParMatrix*>(&interaction_J->GetBlock(0, 0));
       SLIC_ERROR_ROOT_IF(!J00, "Expected HypreParMatrix (0,0) block for contact interaction Jacobian.");
 
-      FiniteElementDual tmp(displacement_.space(), name + "_tmp");
-      tmp = 0.0;
-      J00->MultTranspose(*force_seed, tmp);
-      contact_force_load->Add(1.0, tmp);
+      FiniteElementDual contribution(displacement_.space(), name + "_tmp");
+      contribution = 0.0;
+      J00->MultTranspose(*force_adjoint_bc, contribution);
+      contact_force_load->Add(1.0, contribution);
     }
 
-    if (!has_nonzero_seed) {
+    if (!has_nonzero_force_adjoint_bc) {
       return nullptr;
     }
     return contact_force_load;
@@ -770,6 +925,12 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
 
   /// per-interaction dual-adjoint (BC) fields for contact force duals
   std::unordered_map<int, std::unique_ptr<FiniteElementState>> contact_interaction_force_adjoint_bcs_;
+
+  /// Parent-mesh contact pressure outputs, indexed by interaction id.
+  std::unordered_map<int, std::unique_ptr<FiniteElementState>> contact_interaction_pressures_;
+
+  /// Adjoint loads from contact pressure objectives, indexed by interaction id.
+  std::unordered_map<int, std::unique_ptr<FiniteElementDual>> contact_pressure_adjoint_loads_;
 
   /// contactDOFProlongationOperator
   std::unique_ptr<mfem::HypreParMatrix> contact_dof_prolongation_;
