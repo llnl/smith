@@ -11,6 +11,7 @@
  */
 #pragma once
 
+#include "smith/infrastructure/accelerator.hpp"
 #include "fem/dfem/tuple.hpp"
 
 namespace smith {
@@ -25,7 +26,7 @@ struct TimeInfo {
   };
 
   /// @brief constructor
-  SMTIH_HOST_DEVICE TimeInfo(double t, double t_step, size_t c = 0,
+  SMITH_HOST_DEVICE TimeInfo(double t, double t_step, size_t c = 0,
                             EvaluationMode mode = EvaluationMode::Regular)
       : time_(mfem::future::tuple<double, double>{t, 0.0}),
         dt_(mfem::future::tuple<double, double>{t_step, 0.0}),
@@ -33,22 +34,22 @@ struct TimeInfo {
         mode_(mode)
   {
   }
-  SMTIH_HOST_DEVICE double time() const
+  SMITH_HOST_DEVICE double time() const
   {
     return mfem::future::get<0>(time_) + mfem::future::get<0>(dt_);
   }
 
   /// @brief accessor for dt
-  SMTIH_HOST_DEVICE double dt() const { return mfem::future::get<0>(dt_); }
+  SMITH_HOST_DEVICE double dt() const { return mfem::future::get<0>(dt_); }
 
   /// @brief accessor for cycle
-  SMTIH_HOST_DEVICE size_t cycle() const { return cycle_; }
+  SMITH_HOST_DEVICE size_t cycle() const { return cycle_; }
 
   /// @brief true when evaluating the startup acceleration solve.
-  SMTIH_HOST_DEVICE bool isCycleZeroEvaluation() const { return mode_ == EvaluationMode::CycleZero; }
+  SMITH_HOST_DEVICE bool isCycleZeroEvaluation() const { return mode_ == EvaluationMode::CycleZero; }
 
   /// @brief accessor for residual evaluation mode.
-  SMTIH_HOST_DEVICE EvaluationMode mode() const { return mode_; }
+  SMITH_HOST_DEVICE EvaluationMode mode() const { return mode_; }
 
  private:
   mfem::future::tuple<double, double> time_;  ///< time and its dual
