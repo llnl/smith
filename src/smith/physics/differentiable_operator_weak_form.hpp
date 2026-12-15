@@ -18,6 +18,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <concepts>
 #include <cstring>
 #include <format>
 #include <memory>
@@ -52,6 +53,33 @@ using DfemFieldGradientArgument =
     std::conditional_t<Space::components == 1, mfem::future::tensor<double, spatial_dim>,
                        mfem::future::tensor<double, Space::components, spatial_dim>>;
 
+template <int spatial_dim, typename Space>
+using DfemFieldArgument =
+    mfem::future::tuple<DfemFieldValueArgument<Space>, DfemFieldGradientArgument<spatial_dim, Space>>;
+
+template <typename Term, typename Expected>
+concept IsDfemIntegrandTerm =
+    std::same_as<std::remove_cvref_t<Term>, Expected> || std::same_as<std::remove_cvref_t<Term>, mfem::future::zero>;
+
+/// @brief A source/flux tuple matching the output space, with zero allowed for either term.
+template <typename Result, int spatial_dim, typename OutputSpace>
+concept IsDfemBodyIntegrandResult = requires(const std::remove_cvref_t<Result>& result) {
+  requires mfem::future::tuple_size<std::remove_cvref_t<Result>>::value == 2;
+  requires IsDfemIntegrandTerm<decltype(mfem::future::get<VALUE>(result)), DfemFieldValueArgument<OutputSpace>>;
+  requires IsDfemIntegrandTerm<decltype(mfem::future::get<DERIVATIVE>(result)),
+                               DfemFieldGradientArgument<spatial_dim, OutputSpace>>;
+};
+
+/// @brief A const-callable body integrand taking time, position, and the selected value/physical-gradient tuples.
+template <typename Integrand, int spatial_dim, typename OutputSpace, typename... SelectedInputSpaces>
+concept IsDfemBodyIntegrand =
+    requires(const Integrand& integrand, const TimeInfo& time_info,
+             const mfem::future::tuple<mfem::future::tensor<double, spatial_dim>,
+                                       mfem::future::tensor<double, spatial_dim, spatial_dim>>& position,
+             DfemFieldArgument<spatial_dim, SelectedInputSpaces>... inputs) {
+      { integrand(time_info, position, std::move(inputs)...) } -> IsDfemBodyIntegrandResult<spatial_dim, OutputSpace>;
+    };
+
 template <typename LoadFunction>
 struct BodySourceIntegrand {
   LoadFunction load_function;
@@ -71,6 +99,8 @@ struct DfemBodyQFunction;
 
 template <int spatial_dim, typename OutputSpace, typename Integrand, int... active_parameters,
           typename... FieldArguments, typename... InputSpaces>
+  requires IsDfemBodyIntegrand<Integrand, spatial_dim, OutputSpace,
+                            std::tuple_element_t<active_parameters, std::tuple<InputSpaces...>>...>
 struct DfemBodyQFunction<spatial_dim, OutputSpace, Integrand, std::integer_sequence<int, active_parameters...>,
                          std::tuple<FieldArguments...>, InputSpaces...> {
   using Coordinate = mfem::future::tensor<double, spatial_dim>;
@@ -84,28 +114,35 @@ struct DfemBodyQFunction<spatial_dim, OutputSpace, Integrand, std::integer_seque
   Integrand integrand;
   const double* time_data;
 
-  MFEM_HOST_DEVICE void operator()(const Coordinate& deformed_coordinates,
-                                   const CoordinateGradient& deformed_jacobian, const mfem::real_t& weight,
+  /// @brief operator at the integration point that is called by dfem
+  /// @param[in] x the mapped spatial coordinate at the quadrature point
+  /// @param[in] J the derivatives of x with respect to reference coordinates (∂x/∂ξ)
+  /// @param[in] weight the quadrature weight
+  /// @param[in] field_arguments the fields
+  /// @param[out] output_value the residual value contribution weighted for this integration point
+  /// @param[out] output_gradient the flux contribution weighted for this integration point
+  MFEM_HOST_DEVICE void operator()(const Coordinate& x,
+                                   const CoordinateGradient& J, const mfem::real_t& weight,
                                    const FieldArguments&... field_arguments, OutputValue& output_value,
                                    OutputGradient& output_gradient) const
   {
 #ifdef MFEM_USE_ENZYME
     // All quadrature inputs contain real values. Enzyme needs their types even
     // when an integrand copies an input into a tuple without reading its value.
-    MFEM_ENZYME_REAL(deformed_coordinates);
-    MFEM_ENZYME_REAL(deformed_jacobian);
+    MFEM_ENZYME_REAL(x);
+    MFEM_ENZYME_REAL(J);
     MFEM_ENZYME_REAL(weight);
     (MFEM_ENZYME_REAL(field_arguments), ...);
 #endif
 
-    const auto inverse_jacobian = mfem::future::inv(deformed_jacobian);
-    const auto jacobian_weight = mfem::future::det(deformed_jacobian) * weight;
+    const auto inv_J = mfem::future::inv(J);
+    const auto jacobian_weight = mfem::future::det(J) * weight;
     const mfem::future::tuple<const FieldArguments&...> arguments{field_arguments...};
     const TimeInfo time_info(time_data[0], time_data[1], static_cast<size_t>(time_data[2]),
                              time_data[3] == 0.0 ? TimeInfo::EvaluationMode::Regular
                                                  : TimeInfo::EvaluationMode::CycleZero);
-    const auto position = mfem::future::tuple{deformed_coordinates, deformed_jacobian};
-    const auto result = evaluateIntegrand(time_info, position, arguments, inverse_jacobian,
+    const auto position = mfem::future::tuple{x, J};
+    const auto result = evaluateIntegrand(time_info, position, arguments, inv_J,
                                           std::integer_sequence<int, active_parameters...>{},
                                           std::make_index_sequence<sizeof...(active_parameters)>{});
 
@@ -120,7 +157,7 @@ struct DfemBodyQFunction<spatial_dim, OutputSpace, Integrand, std::integer_seque
       output_gradient = OutputGradient{};
     } else {
       output_gradient = mfem::future::dot(mfem::future::get<DERIVATIVE>(result),
-                                          mfem::future::transpose(inverse_jacobian)) *
+                                          mfem::future::transpose(inv_J)) *
                         jacobian_weight;
     }
   }
@@ -157,6 +194,11 @@ class DifferentiableOperatorWeakForm;
  * coordinates and the deformed Jacobian. Each selected input is an `mfem::future::tuple` of its value and physical
  * gradient. Scalar values are `double`; all other values and gradients are `mfem::future::tensor` objects. Integrands
  * return an `mfem::future::tuple` containing the source and flux and may use `mfem::future::zero` for either term.
+ *
+ * @tparam spatial_dim the spatial dimensionality
+ * @tparam OutputSpace the function space for the test functions
+ * @tparam InputSpaces the function space for each trial function
+ * @tparam input_indices automatically deduced integer sequence for the input variables
  */
 template <int spatial_dim, typename OutputSpace, typename... InputSpaces, int... input_indices>
 class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputSpaces...>,
@@ -171,7 +213,7 @@ class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputS
    * @param[in] mesh Smith mesh.
    * @param[in] output_mfem_space Test space.
    * @param[in] input_mfem_spaces Spaces for the residual arguments.
-   * @param[in] integration_order Optional MFEM integration order. The default matches FunctionalWeakForm.
+   * @param[in] integration_order Optional MFEM integration order. The default is 2 * max(order of all spaces) - 1.
    */
   DifferentiableOperatorWeakForm(std::string physics_name, std::shared_ptr<Mesh> mesh,
                                  const mfem::ParFiniteElementSpace& output_mfem_space,
@@ -211,8 +253,18 @@ class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputS
   }
 
   /// @brief Add a body integral depending on selected input fields.
+  /// @param depends_on indices of which fields this integral depends on (up to a maximum of 4 fields)
+  /// @param body_name the name of the smith::Domain in the mesh that describes the subset of elements
+  ///                  to apply this integral to
+  /// @param integrand type that should implement operator() that takes the time info, and tuples of value and gradient for
+  ///                  the shape displacement and each corresponding field in depends_on. The output should be a
+  ///                  tuple{value, gradient} for the test function or mfem::future::zero{} to ignore
+  ///                  E.g. with DependsOn<2, 0>:
+  ///                  integrand(time_info, tuple{x, J}, tuple{u2, grad_u2}, tuple{u0, grad_u0})
+  ///                  -> tuple{residual, flux}
   template <int... active_parameters, typename BodyIntegralType>
-  void addBodyIntegral(DependsOn<active_parameters...>, std::string body_name, BodyIntegralType integrand)
+  void addBodyIntegral([[maybe_unused]] DependsOn<active_parameters...> depends_on,
+                       std::string body_name, BodyIntegralType integrand)
   {
     static_assert(((active_parameters >= 0 && active_parameters < static_cast<int>(sizeof...(InputSpaces))) && ...),
                   "DependsOn contains an invalid input index");
@@ -372,6 +424,9 @@ class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputS
   }
 
   template <typename BodyIntegralType, int... active_parameters>
+    requires detail::IsDfemBodyIntegrand<
+        BodyIntegralType, spatial_dim, OutputSpace,
+        std::tuple_element_t<active_parameters, std::tuple<InputSpaces...>>...>
   void addBodyIntegralImpl(const std::string& body_name, BodyIntegralType integrand,
                            std::integer_sequence<int, active_parameters...>)
   {
@@ -389,16 +444,35 @@ class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputS
         InputSpaces...>;
     QFunction q_function{std::move(integrand), time_data_.Read(true)};
     auto input_operators = makeInputOperators(std::integer_sequence<int, active_parameters...>{});
+
+    // The output of a WeakForm is a tuple{value, gradient}
     auto output_operators = mfem::future::tuple{mfem::future::Value<OUTPUT_FIELD_ID>{},
                                                 mfem::future::Gradient<OUTPUT_FIELD_ID>{}};
     auto derivatives =
         std::integer_sequence<size_t, SHAPE_FIELD_ID, INPUT_FIELD_OFFSET + active_parameters...>{};
     weak_form_.AddDomainIntegrator<mfem::future::LocalQFBackend, DERIVATIVE_KERNELS>(
         q_function, input_operators, output_operators, integration_rule, attributes, derivatives);
+
+    // everything depends on the mesh parameterization (shape displacement)
     active_derivatives_[0] = true;
     ((active_derivatives_[active_parameters + 1] = true), ...);
     ((++derivative_integral_counts_[active_parameters]), ...);
     has_integrals_ = true;
+  }
+
+  // addBodyIntegral called with invalid integrand. Produces compile error and short circuits compilation.
+  template <typename BodyIntegralType, int... active_parameters>
+    requires(!detail::IsDfemBodyIntegrand<BodyIntegralType, spatial_dim, OutputSpace,
+                                          std::tuple_element_t<active_parameters, std::tuple<InputSpaces...>>...>)
+  void addBodyIntegralImpl(const std::string&, BodyIntegralType, std::integer_sequence<int, active_parameters...>)
+  {
+    static_assert(
+        detail::IsDfemBodyIntegrand<BodyIntegralType, spatial_dim, OutputSpace,
+                                    std::tuple_element_t<active_parameters, std::tuple<InputSpaces...>>...>,
+        "addBodyIntegral: invalid integrand. Expected a const-callable operator()(TimeInfo, position, selected "
+        "fields...) returning mfem::future::tuple{source, flux}. Source and flux must match the output value "
+        "and gradient types, respectively, or be mfem::future::zero. The position is an mfem::future::tuple{value, jacobian}"
+        " The selected fields are also mfem::future::tuple{value, gradient}");
   }
 
   template <int... i>
