@@ -144,6 +144,8 @@ TEST(BlockInverses, EmptyRightHandSides)
 // A linear two-input form lets the correction tests prescribe sparse patterns exactly.
 class MatrixWeakForm : public smith::WeakForm {
  public:
+  mutable int jacobian_calls = 0;
+
   MatrixWeakForm(std::shared_ptr<mfem::HypreParMatrix> du, std::shared_ptr<mfem::HypreParMatrix> dp)
       : WeakForm("matrix_form"), du_(std::move(du)), dp_(std::move(dp))
   {
@@ -164,6 +166,7 @@ class MatrixWeakForm : public smith::WeakForm {
                                                  const std::vector<double>& tangents,
                                                  const std::vector<smith::ConstQuadratureFieldPtr>&) const override
   {
+    ++jacobian_calls;
     // Preserve the prescribed CSR ordering when only one input is differentiated.
     if (tangents[0] == 0.0 || tangents[1] == 0.0) {
       auto result = std::make_unique<mfem::HypreParMatrix>(tangents[0] == 0.0 ? *dp_ : *du_);
@@ -173,24 +176,233 @@ class MatrixWeakForm : public smith::WeakForm {
     return std::unique_ptr<mfem::HypreParMatrix>(mfem::Add(tangents[0], *du_, tangents[1], *dp_));
   }
 
-  void jvp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>&,
+  void jvp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>& fields,
            const std::vector<smith::ConstQuadratureFieldPtr>&, smith::ConstFieldPtr,
-           const std::vector<smith::ConstFieldPtr>&, const std::vector<smith::ConstQuadratureFieldPtr>&,
-           smith::DualFieldPtr) const override
+           const std::vector<smith::ConstFieldPtr>& directions, const std::vector<smith::ConstQuadratureFieldPtr>&,
+           smith::DualFieldPtr action) const override
   {
-    throw std::logic_error("MatrixWeakForm jvp is unused");
+    if (directions.size() != fields.size()) throw std::invalid_argument("MatrixWeakForm: tangent count mismatch");
+    *action = 0.0;
+    mfem::Vector contribution(action->Size());
+    if (directions[0]) {
+      du_->Mult(*directions[0], contribution);
+      *action += contribution;
+    }
+    if (directions[1]) {
+      dp_->Mult(*directions[1], contribution);
+      *action += contribution;
+    }
   }
 
-  void vjp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>&,
-           const std::vector<smith::ConstQuadratureFieldPtr>&, smith::ConstFieldPtr, smith::DualFieldPtr,
-           const std::vector<smith::DualFieldPtr>&, const std::vector<smith::QuadratureFieldPtr>&) const override
+  void vjp(const smith::TimeInfo&, smith::ConstFieldPtr, const std::vector<smith::ConstFieldPtr>& fields,
+           const std::vector<smith::ConstQuadratureFieldPtr>&, smith::ConstFieldPtr direction, smith::DualFieldPtr,
+           const std::vector<smith::DualFieldPtr>& sensitivities,
+           const std::vector<smith::QuadratureFieldPtr>&) const override
   {
-    throw std::logic_error("MatrixWeakForm vjp is unused");
+    if (sensitivities.size() != fields.size())
+      throw std::invalid_argument("MatrixWeakForm: sensitivity count mismatch");
+    if (sensitivities[0]) {
+      mfem::Vector contribution(sensitivities[0]->Size());
+      du_->MultTranspose(*direction, contribution);
+      *sensitivities[0] += contribution;
+    }
+    if (sensitivities[1]) {
+      mfem::Vector contribution(sensitivities[1]->Size());
+      dp_->MultTranspose(*direction, contribution);
+      *sensitivities[1] += contribution;
+    }
   }
 
  private:
   std::shared_ptr<mfem::HypreParMatrix> du_, dp_;
 };
+
+// Add a nonlinear auxiliary term so every derivative depends on the linearization point.
+class NonlinearMatrixWeakForm : public MatrixWeakForm {
+ public:
+  using MatrixWeakForm::MatrixWeakForm;
+
+  mfem::Vector residual(const smith::TimeInfo& time_info, smith::ConstFieldPtr shape_disp,
+                        const std::vector<smith::ConstFieldPtr>& fields,
+                        const std::vector<smith::ConstQuadratureFieldPtr>& quad_fields) const override
+  {
+    auto result = MatrixWeakForm::residual(time_info, shape_disp, fields, quad_fields);
+    for (int i = 0; i < result.Size(); ++i) {
+      result[i] += 0.1 * std::pow((*fields[1])[i], 3);
+      if (shape_disp) result[i] += 0.2 * (*shape_disp)[i];
+    }
+    return result;
+  }
+
+  std::unique_ptr<mfem::HypreParMatrix> jacobian(
+      const smith::TimeInfo& time_info, smith::ConstFieldPtr shape_disp,
+      const std::vector<smith::ConstFieldPtr>& fields, const std::vector<double>& tangents,
+      const std::vector<smith::ConstQuadratureFieldPtr>& quad_fields) const override
+  {
+    auto result = MatrixWeakForm::jacobian(time_info, shape_disp, fields, tangents, quad_fields);
+    mfem::SparseMatrix diagonal(fields[1]->Size());
+    for (int i = 0; i < fields[1]->Size(); ++i) {
+      diagonal.Set(i, i, tangents[1] * 0.3 * std::pow((*fields[1])[i], 2));
+    }
+    diagonal.Finalize();
+    mfem::HypreParMatrix correction(result->GetComm(), result->GetGlobalNumRows(), result->GetRowStarts(), &diagonal);
+    return std::unique_ptr<mfem::HypreParMatrix>(mfem::Add(1.0, *result, 1.0, correction));
+  }
+
+  void jvp(const smith::TimeInfo& time_info, smith::ConstFieldPtr shape_disp,
+           const std::vector<smith::ConstFieldPtr>& fields,
+           const std::vector<smith::ConstQuadratureFieldPtr>& quad_fields, smith::ConstFieldPtr v_shape_disp,
+           const std::vector<smith::ConstFieldPtr>& directions,
+           const std::vector<smith::ConstQuadratureFieldPtr>& v_quad_fields, smith::DualFieldPtr action) const override
+  {
+    MatrixWeakForm::jvp(time_info, shape_disp, fields, quad_fields, v_shape_disp, directions, v_quad_fields, action);
+    if (v_shape_disp) action->Add(0.2, *v_shape_disp);
+    if (directions[1]) {
+      for (int i = 0; i < action->Size(); ++i) {
+        (*action)[i] += 0.3 * std::pow((*fields[1])[i], 2) * (*directions[1])[i];
+      }
+    }
+  }
+
+  void vjp(const smith::TimeInfo& time_info, smith::ConstFieldPtr shape_disp,
+           const std::vector<smith::ConstFieldPtr>& fields,
+           const std::vector<smith::ConstQuadratureFieldPtr>& quad_fields, smith::ConstFieldPtr direction,
+           smith::DualFieldPtr shape_sensitivity, const std::vector<smith::DualFieldPtr>& sensitivities,
+           const std::vector<smith::QuadratureFieldPtr>& quad_sensitivities) const override
+  {
+    MatrixWeakForm::vjp(time_info, shape_disp, fields, quad_fields, direction, shape_sensitivity, sensitivities,
+                        quad_sensitivities);
+    if (shape_disp) {
+      ASSERT_NE(shape_sensitivity, nullptr);
+      shape_sensitivity->Add(0.2, *direction);
+    }
+    if (sensitivities[1]) {
+      for (int i = 0; i < direction->Size(); ++i) {
+        (*sensitivities[1])[i] += 0.3 * std::pow((*fields[1])[i], 2) * (*direction)[i];
+      }
+    }
+  }
+};
+
+// Probe a retained gradient after evaluating a different residual state, then solve normally.
+class ResidualProbeNewtonSolver : public mfem::NewtonSolver {
+ public:
+  explicit ResidualProbeNewtonSolver(MPI_Comm comm) : mfem::NewtonSolver(comm) {}
+
+  void Mult(const mfem::Vector& b, mfem::Vector& x) const override
+  {
+    mfem::Vector base(x.Size()), trial(x.Size()), direction(x.Size()), before(x.Size()), after(x.Size());
+    base = 0.4;
+    trial = 1.2;
+    direction = 1.0;
+    auto& gradient = oper->GetGradient(base);
+    gradient.Mult(direction, before);
+    oper->Mult(trial, after);
+    gradient.Mult(direction, after);
+    after -= before;
+    EXPECT_LT(after.Normlinf(), 1.0e-12);
+
+    mfem::NewtonSolver::Mult(b, x);
+  }
+};
+
+void checkAuxiliarySolves(bool matrix_free)
+{
+  auto serial = mfem::Mesh::MakeCartesian2D(1, 1, mfem::Element::QUADRILATERAL);
+  mfem::ParMesh mesh(MPI_COMM_SELF, serial);
+  smith::FiniteElementState u(mesh, smith::L2<1>{}, "u");
+  auto p = std::make_shared<smith::FiniteElementState>(u.space(), "p");
+  smith::FiniteElementState shape_displacement(u.space());
+  shape_displacement = 0.25;
+  const int n = u.Size();
+  mfem::SparseMatrix local_a(n), local_identity(n), local_d(n);
+  mfem::DenseMatrix dense_jacobian(n);
+  dense_jacobian = 0.0;
+  mfem::Vector expected_p(n);
+  for (int i = 0; i < n; ++i) {
+    expected_p[i] = 0.1 * (i + 1);
+    local_identity.Set(i, i, 1.0);
+    local_d.Set(i, i, 2.0);
+    for (int j = 0; j < n; ++j) {
+      const double value = i == j ? 3.0 + i : (i == j + 1 ? 0.7 : (i + 1 == j ? -0.2 : 0.0));
+      local_a.Set(i, j, value);
+      dense_jacobian(i, j) = value;
+    }
+    dense_jacobian(i, i) += 0.3 * expected_p[i] * expected_p[i];
+  }
+  local_a.Finalize();
+  local_identity.Finalize();
+  local_d.Finalize();
+  auto* starts = u.space().GetTrueDofOffsets();
+  auto a = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_SELF, n, starts, &local_a);
+  auto identity = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_SELF, n, starts, &local_identity);
+  auto d = std::make_shared<mfem::HypreParMatrix>(MPI_COMM_SELF, n, starts, &local_d);
+  auto primary = std::make_shared<MatrixWeakForm>(d, identity);
+  auto constraint = std::make_shared<NonlinearMatrixWeakForm>(identity, a);
+
+  // Manufacture C(s, u, p) = u + A p + 0.1 p^3 + 0.2 s = 0 with a known auxiliary solution.
+  a->Mult(expected_p, u);
+  for (int i = 0; i < n; ++i) u[i] = -u[i] - 0.1 * std::pow(expected_p[i], 3) - 0.2 * shape_displacement[i];
+  *p = 0.0;
+  auto nonlinear_solver = std::make_unique<ResidualProbeNewtonSolver>(MPI_COMM_SELF);
+  nonlinear_solver->SetRelTol(0.0);
+  nonlinear_solver->SetAbsTol(1.0e-12);
+  nonlinear_solver->SetMaxIter(15);
+  nonlinear_solver->SetPrintLevel(-1);
+  nonlinear_solver->iterative_mode = true;
+  auto linear_solver = std::make_unique<mfem::GMRESSolver>(MPI_COMM_SELF);
+  linear_solver->SetRelTol(1.0e-13);
+  linear_solver->SetAbsTol(1.0e-14);
+  linear_solver->SetMaxIter(100);
+  linear_solver->SetPrintLevel(-1);
+  auto solver = std::make_shared<smith::EquationSolver>(std::move(nonlinear_solver), std::move(linear_solver));
+  smith::composable::auxiliary_equation_properties properties;
+  properties.matrix_free_solve = matrix_free;
+  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, solver, properties}}};
+  smith::ComposableWeakForm<1> form("auxiliary_solves", primary, std::move(solves));
+  const smith::TimeInfo time_info(0.0, 1.0);
+  const std::vector<smith::ConstFieldPtr> fields{&u};
+
+  auto residual = form.residual(time_info, &shape_displacement, fields);
+  for (int i = 0; i < n; ++i) {
+    EXPECT_NEAR((*p)[i], expected_p[i], 1.0e-11);
+    EXPECT_NEAR(residual[i], 2.0 * u[i] + expected_p[i], 1.0e-11);
+  }
+
+  mfem::DenseMatrixInverse inverse(dense_jacobian);
+  mfem::DenseMatrix transpose(dense_jacobian);
+  transpose.Transpose();
+  mfem::DenseMatrixInverse transpose_inverse(transpose);
+  smith::FiniteElementState direction(u.space());
+  smith::FiniteElementDual action(u.space()), sensitivity(u.space()), shape_sensitivity(u.space());
+  mfem::Vector correction(n);
+  for (int pass = 0; pass < 2; ++pass) {
+    SCOPED_TRACE(pass);
+    for (int i = 0; i < n; ++i) direction[i] = std::sin((pass + 1) * (i + 0.3));
+    form.jvp(time_info, &shape_displacement, fields, {}, nullptr, {&direction}, {}, &action);
+    inverse.Mult(direction, correction);
+    for (int i = 0; i < n; ++i) EXPECT_NEAR(action[i], 2.0 * direction[i] - correction[i], 1.0e-10);
+
+    // VJP calls accumulate into caller outputs, but each Krylov application must start with a zero action.
+    sensitivity = 0.75;
+    shape_sensitivity = -0.5;
+    form.vjp(time_info, &shape_displacement, fields, {}, &direction, &shape_sensitivity, {&sensitivity}, {});
+    transpose_inverse.Mult(direction, correction);
+    for (int i = 0; i < n; ++i) {
+      EXPECT_NEAR(sensitivity[i], 0.75 + 2.0 * direction[i] - correction[i], 1.0e-10);
+      EXPECT_NEAR(shape_sensitivity[i], -0.5 - 0.2 * correction[i], 1.0e-10);
+      EXPECT_NEAR((*p)[i], expected_p[i], 1.0e-11);
+    }
+  }
+  if (matrix_free) {
+    EXPECT_EQ(constraint->jacobian_calls, 0);
+  } else {
+    EXPECT_GT(constraint->jacobian_calls, 0);
+  }
+}
+
+TEST(ComposableWeakForm, MatrixFreeAuxiliarySolves) { checkAuxiliarySolves(true); }
+TEST(ComposableWeakForm, AssembledAuxiliarySolves) { checkAuxiliarySolves(false); }
 
 void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
 {
