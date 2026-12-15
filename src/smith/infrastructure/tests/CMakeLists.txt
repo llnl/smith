@@ -8,7 +8,6 @@ set(infrastructure_test_depends smith_infrastructure gtest)
 
 set(infrastructure_test_sources
     application_manager.cpp
-    debug_print.cpp
     input.cpp)
 
 smith_add_tests( SOURCES    ${infrastructure_test_sources}

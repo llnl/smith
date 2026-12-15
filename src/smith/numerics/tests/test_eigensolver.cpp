@@ -29,10 +29,10 @@ TEST(PETSC_AND_SLEPC, CanComputeSmallestEigenvalueAndEigenvectors)
   MatSetSizes(A, PETSC_DECIDE, PETSC_DECIDE, N, N);
   MatSetFromOptions(A);
 
-  int Istart, Iend;
+  PetscInt Istart, Iend;
   MatGetOwnershipRange(A, &Istart, &Iend);
-  for (int i = Istart; i < Iend; i++) {
-    MatSetValue(A, i, i, i - 2, INSERT_VALUES);
+  for (PetscInt i = Istart; i < Iend; i++) {
+    MatSetValue(A, i, i, static_cast<PetscScalar>(i - 2), INSERT_VALUES);
   }
 
   MatAssemblyBegin(A, MAT_FINAL_ASSEMBLY);
