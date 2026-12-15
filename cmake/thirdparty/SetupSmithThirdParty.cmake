@@ -88,7 +88,7 @@ if (NOT SMITH_THIRD_PARTY_LIBRARIES_FOUND)
     if(UMPIRE_DIR)
         smith_find_package(NAME         umpire
                            PROJECT_NAME Umpire
-                           TARGET       umpire
+                           TARGET       umpire::umpire
                            DIR_VARIABLE UMPIRE_DIR)
     else()
         message(STATUS "Umpire support is OFF")
