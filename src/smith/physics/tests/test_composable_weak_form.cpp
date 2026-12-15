@@ -414,8 +414,10 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
   constexpr int local_size = num_blocks * block_size;
   constexpr int input_size = num_blocks * 4;
   auto serial = mfem::Mesh::MakeCartesian2D(num_blocks * nranks, 1, mfem::Element::QUADRILATERAL);
-  std::vector<int> partition(num_blocks * nranks);
-  for (int e = 0; e < num_blocks * nranks; ++e) partition[e] = e / num_blocks;
+  std::vector<int> partition(static_cast<std::size_t>(num_blocks * nranks));
+  for (int e = 0; e < num_blocks * nranks; ++e) {
+    partition[static_cast<std::size_t>(e)] = e / num_blocks;
+  }
   mfem::ParMesh mesh(MPI_COMM_WORLD, serial, partition.data());
   smith::FiniteElementState u(mesh, smith::L2<1>{}, "u");
   auto p = std::make_shared<smith::FiniteElementState>(mesh, smith::L2<2>{}, "p");
