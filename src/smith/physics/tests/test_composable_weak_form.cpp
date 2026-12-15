@@ -287,7 +287,7 @@ class NonlinearMatrixWeakForm : public MatrixWeakForm {
 // Probe a retained gradient after evaluating a different residual state, then solve normally.
 class ResidualProbeNewtonSolver : public mfem::NewtonSolver {
  public:
-  explicit ResidualProbeNewtonSolver(MPI_Comm comm) : mfem::NewtonSolver(comm) {}
+  explicit ResidualProbeNewtonSolver(MPI_Comm comm_in) : mfem::NewtonSolver(comm_in) {}
 
   void Mult(const mfem::Vector& b, mfem::Vector& x) const override
   {
