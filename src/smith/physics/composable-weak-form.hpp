@@ -358,7 +358,9 @@ class ComposableWeakForm : public WeakForm {
       // Compute ∂_p C_p when its factorization cannot be reused.
       HypreMatPtr dCp_dp;
       if (!reuse_factors) {
-        dCp_dp = auxiliaryJacobian(*aux_form, time_info, shape_disp, auxiliary_inputs, quad_fields);
+std::vector<double> tangents(auxiliary_inputs.size(), 0.0);
+        tangents.back() = 1.0;
+        dCp_dp = aux_form.jacobian(time_info, shape_disp, auxiliary_inputs, tangents, quad_fields);
         SLIC_ERROR_IF(!dCp_dp, "ComposableWeakForm: missing auxiliary self Jacobian");
       }
 
@@ -465,10 +467,58 @@ class ComposableWeakForm : public WeakForm {
 
       // Re-evaluate partial_{p_k} C_k at p_k^*: the nonlinear solver may have last
       // assembled a Jacobian at an earlier iterate or converged without assembling one.
-      auto dCp_dp = auxiliaryJacobian(*aux_form, time_info, shape_disp, auxiliary_inputs, quad_fields);
-      SLIC_ERROR_IF(!dCp_dp, "ComposableWeakForm: missing auxiliary self Jacobian");
       auto& linear_solver = solver->linearSolver();
-      linear_solver.SetOperator(*dCp_dp);
+      // if we assemble a hypre mat keep the lifetime at this scope
+      HypreMatPtr dCp_dp_assembled;
+      if(properties.matrix_free_solve) {
+        const int n = aux_field->Size();
+        // storage for jvp() : direction -> action
+        FiniteElementState direction(aux_field->space());
+        FiniteElementDual action(aux_field->space());
+
+        // separate storage for the auxiliary_field state to linearize about
+        FiniteElementState linearization_data(aux_field->space());
+        auto linearization_inputs = fields;
+        linearization_inputs.push_back(&linearization_data);
+
+        smith::mfem_ext::StdFunctionOperator jvp_wrap(aux_field->Size(),
+            [&](const mfem::Vector& v, mfem::Vector& y) {
+              // copy in the direction (no conversion from const mfem::Vector to ConstFieldPtr)
+              direction = v;
+
+              // Differentiate only wrt the aux field
+              std::vector<ConstFieldPtr> directions(fields.size(), nullptr);
+              directions.back() = &direction;
+
+              aux_form->jvp(time_info, shape_disp, linearization_inputs, quad_fields, nullptr, directions,
+                             {}, action);
+
+              y = action;
+            });
+
+        smith::mfem_ext::StdFunctionOperator op(n,
+            [&](const mfem::Vector& aux_data, mfem::Vector& r) {
+              // put together the inputs for the auxiliary weak form
+              *aux_field = aux_data;
+              std::vector<ConstFieldPtr> inputs(fields);
+              inputs.push_back(aux_field.get());
+              // get the residual
+              r = aux_form->residual(time_info, shape_disp, inputs, quad_fields);
+            },
+            [&](const mfem::Vector& linearization_point) -> mfem::Operator& {
+              linearization_data = linearization_point;
+              return jvp_wrap;
+            });
+
+        linear_solver.SetOperator(op);
+      } else {
+        // assembled matrix solve
+        std::vector<double> tangents(auxiliary_inputs.size(), 0.0);
+        tangents.back() = 1.0;
+        dCp_dp_assembled = aux_form.jacobian(time_info, shape_disp, auxiliary_inputs, tangents, quad_fields);
+        SLIC_ERROR_IF(!dCp_dp_assembled, "ComposableWeakForm: missing auxiliary self Jacobian");
+        linear_solver.SetOperator(*dCp_dp_assembled);
+      }
 
       // Solve partial_{p_k} C_k delta p_k = -b_k without overwriting the solved auxiliary field.
       auto& auxiliary_direction = auxiliary_directions.emplace_back(aux_field->space());
@@ -880,42 +930,92 @@ class ComposableWeakForm : public WeakForm {
       SLIC_ERROR_IF(!weak_form || !solver || !auxiliary_field,
                     "ComposableWeakForm: weak form, solver, or field missing from an auxiliary solve");
 
-      // solvers require a invocable that takes the auxiliary field
-      // to compute residuals/jacobians
-      // This takes the auxiliary field from the invocation and appends it to the primary fields
-      // so that the auxiliary weak form has the appropriate inputs
-      auto make_inputs = [&](const mfem::Vector& aux_data) {
-        // copy the data into the field then append it to the primary inputs
-        *auxiliary_field = aux_data;
-        std::vector<ConstFieldPtr> inputs(fields);
-        inputs.push_back(auxiliary_field.get());
-        return inputs;
-      };
+      if(properties.matrix_free_solve) {
 
-      std::unique_ptr<mfem::HypreParMatrix> J;
-      smith::mfem_ext::StdFunctionOperator op(
-          auxiliary_field->Size(),
-          // residual
-          [&](const mfem::Vector& aux_data, mfem::Vector& r) {
-            r = weak_form->residual(time_info, shape_disp, make_inputs(aux_data), quad_fields);
-          },
-          // jacobian
-          [&](const mfem::Vector& aux_data) -> mfem::Operator& {
-            auto inputs = make_inputs(aux_data);
-            // select only the aux variables for getting derivatives wrt
-            std::vector<double> tangent_weights(inputs.size(), 0.0);
-            tangent_weights.back() = 1.0;
-            J = weak_form->jacobian(time_info, shape_disp, inputs, tangent_weights, quad_fields);
-            if (!J) throw std::logic_error("ComposableWeakForm: missing auxiliary self Jacobian");
-            return *J;
-          });
+        const int n = auxiliary_field->Size();
 
-      // Keep the solver iterate separate: evaluating a trial point updates the
-      // field used by the weak form, but must not overwrite Newton's iterate.
-      mfem::Vector solution(*auxiliary_field);
-      solver->setOperator(op);
-      solver->solve(solution);
-      *auxiliary_field = solution;
+        // storage for jvp() : direction -> action
+        FiniteElementState direction(auxiliary_field->space());
+        FiniteElementDual action(auxiliary_field->space());
+
+        // separate storage for the auxiliary_field state to linearize about
+        FiniteElementState linearization_data(auxiliary_field->space());
+        auto linearization_inputs = fields;
+        linearization_inputs.push_back(&linearization_data);
+
+        smith::mfem_ext::StdFunctionOperator jvp_wrap(n,
+            [&](const mfem::Vector& v, mfem::Vector& y) {
+              // copy in the direction (no conversion from const mfem::Vector to ConstFieldPtr)
+              direction = v;
+
+              // Differentiate only wrt the aux field
+              std::vector<ConstFieldPtr> directions(fields.size(), nullptr);
+              directions.back() = &direction;
+
+              weak_form->jvp(time_info, shape_disp, linearization_inputs, quad_fields, nullptr, directions,
+                             {}, action);
+
+              y = action;
+            });
+
+        smith::mfem_ext::StdFunctionOperator op(n,
+            [&](const mfem::Vector& aux_data, mfem::Vector& r) {
+              // put together the inputs for the auxiliary weak form
+              *auxiliary_field = aux_data;
+              std::vector<ConstFieldPtr> inputs(fields);
+              inputs.push_back(auxiliary_field.get());
+              // get the residual
+              r = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+            },
+            [&](const mfem::Vector& linearization_point) -> mfem::Operator& {
+              linearization_data = linearization_point;
+              return jvp_wrap;
+            });
+
+        // Keep the solver iterate separate: evaluating a trial point updates the
+        // field used by the weak form, but must not overwrite Newton's iterate.
+        mfem::Vector solution(*auxiliary_field);
+        solver->setOperator(op);
+        solver->solve(solution);
+        *auxiliary_field = solution;
+      } else {
+        // Solve with an assembled Jacobian
+        std::unique_ptr<mfem::HypreParMatrix> J;
+
+        // solvers require a invocable that takes the auxiliary field
+        // to compute residuals/jacobians
+        smith::mfem_ext::StdFunctionOperator op(
+            auxiliary_field->Size(),
+            // residual
+            [&](const mfem::Vector& aux_data, mfem::Vector& r) {
+              // put together the inputs for the auxiliary weak form
+              *auxiliary_field = aux_data;
+              std::vector<ConstFieldPtr> inputs(fields);
+              inputs.push_back(auxiliary_field.get());
+              // get the residual
+              r = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+            },
+            // jacobian
+            [&](const mfem::Vector& aux_data) -> mfem::Operator& {
+              // put together the inputs for the auxiliary weak form
+              *auxiliary_field = aux_data;
+              std::vector<ConstFieldPtr> inputs(fields);
+              inputs.push_back(auxiliary_field.get());
+              // select only the aux variables for getting derivatives wrt
+              std::vector<double> tangent_weights(inputs.size(), 0.0);
+              tangent_weights.back() = 1.0;
+              J = weak_form->jacobian(time_info, shape_disp, inputs, tangent_weights, quad_fields);
+              if (!J) throw std::logic_error("ComposableWeakForm: missing auxiliary Jacobian wrt auxiliary variables");
+              return *J;
+            });
+
+        // Keep the solver iterate separate: evaluating a trial point updates the
+        // field used by the weak form, but must not overwrite Newton's iterate.
+        mfem::Vector solution(*auxiliary_field);
+        solver->setOperator(op);
+        solver->solve(solution);
+        *auxiliary_field = solution;
+      }
     }
   }
 };
