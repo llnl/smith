@@ -76,7 +76,7 @@ blt_add_test(NAME test_composable_weak_form_parallel
              NUM_MPI_TASKS 2
              NUM_OMP_THREADS 1)
 
-if (SMITH_ENABLE_HIP)
+if (SMITH_ENABLE_HIP OR SMITH_ENABLE_CUDA)
     # FunctionalWeakForm's DG assembly still assumes host access. Exercise the GPU
     # correction with prescribed sparse Jacobians, independently of that assembly.
     set(composable_gpu_filter "--gtest_filter=BlockInverses.*:ComposableWeakForm.*BlockCorrection")
