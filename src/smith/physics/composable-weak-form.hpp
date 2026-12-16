@@ -974,7 +974,9 @@ class ComposableWeakForm : public WeakForm {
               std::vector<ConstFieldPtr> inputs(fields);
               inputs.push_back(auxiliary_field.get());
               // get the residual
-              r = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+              // Sundials can make this return a temporary: avoid move assignment
+              const mfem::Vector res = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+              r = res;
             },
             [&](const mfem::Vector& linearization_point) -> mfem::Operator& {
               linearization_data = linearization_point;
@@ -1002,7 +1004,9 @@ class ComposableWeakForm : public WeakForm {
               std::vector<ConstFieldPtr> inputs(fields);
               inputs.push_back(auxiliary_field.get());
               // get the residual
-              r = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+              // Sundials can make this return a temporary: avoid move assignment
+              const mfem::Vector res = weak_form->residual(time_info, shape_disp, inputs, quad_fields);
+              r = res;
             },
             // jacobian
             [&](const mfem::Vector& aux_data) -> mfem::Operator& {
