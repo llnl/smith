@@ -17,7 +17,6 @@ set(physics_test_depends smith_physics smith_differentiable_numerics smith_physi
 
 set(physics_serial_test_sources
     beam_bending.cpp
-    test_composable_weak_form.cpp
     test_adjoint_workflow.cpp
     fit_test.cpp
     test_mesh_wrapper.cpp
@@ -68,28 +67,6 @@ smith_add_tests(SOURCES       ${physics_serial_test_sources}
                 DEPENDS_ON    ${physics_test_depends}
                 NUM_MPI_TASKS 1)
 
-# Exercise remote column stencils as well as the serial block solves.
-set(composable_parallel_filter
-    "--gtest_filter=ComposableWeakForm.*BlockCorrection:ComposableWeakForm.BlockAndGeneralSchurJacobiansAgree")
-blt_add_test(NAME test_composable_weak_form_parallel
-             COMMAND test_composable_weak_form ${composable_parallel_filter}
-             NUM_MPI_TASKS 2
-             NUM_OMP_THREADS 1)
-
-if (SMITH_ENABLE_HIP OR SMITH_ENABLE_CUDA)
-    # FunctionalWeakForm's DG assembly still assumes host access. Exercise the GPU
-    # correction with prescribed sparse Jacobians, independently of that assembly.
-    set(composable_gpu_filter "--gtest_filter=BlockInverses.*:ComposableWeakForm.*BlockCorrection")
-    blt_add_test(NAME test_composable_weak_form_gpu
-                 COMMAND test_composable_weak_form --gpu ${composable_gpu_filter}
-                 NUM_MPI_TASKS 1
-                 NUM_OMP_THREADS 1)
-    blt_add_test(NAME test_composable_weak_form_gpu_parallel
-                 COMMAND test_composable_weak_form --gpu ${composable_gpu_filter}
-                 NUM_MPI_TASKS 2
-                 NUM_OMP_THREADS 1)
-endif()
-
 # https://github.com/llnl/smith/issues/1704
 # if (TRIBOL_FOUND AND ENZYME_FOUND AND ENABLE_HIP)
 #     set_property(TEST contact_finite_diff APPEND PROPERTY ENVIRONMENT "MPICH_COLL_OPT_OFF=MPI_Alltoallv")
@@ -103,6 +80,8 @@ if (SMITH_USE_ENZYME)
 endif()
 
 set(physics_parallel_test_sources
+    test_composable_weak_form_physics.cpp
+    test_composable_weak_form_numerics.cpp
     lce_Brighenti_tensile.cpp
     lce_Bertoldi_lattice.cpp
     parameterized_thermal.cpp
@@ -140,3 +119,16 @@ blt_list_append(TO       physics_parallel_test_sources
 smith_add_tests(SOURCES       ${physics_parallel_test_sources}
                 DEPENDS_ON    ${physics_test_depends}
                 NUM_MPI_TASKS 2)
+
+if (SMITH_ENABLE_HIP OR SMITH_ENABLE_CUDA)
+    # FunctionalWeakForm's DG assembly still assumes host access.
+    set(physics_gpu_test_sources
+        test_composable_weak_form_numerics.cpp)
+
+    foreach(filename ${physics_gpu_test_sources})
+        get_filename_component(test_name ${filename} NAME_WE)
+        blt_add_test(NAME            ${test_name}_gpu
+                     COMMAND         ${test_name} --gpu
+                     NUM_MPI_TASKS   2)
+    endforeach()
+endif()
