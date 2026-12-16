@@ -43,6 +43,7 @@ enum class BlockPrecondType
 struct BlockTestParams {
   BlockSolverType solver_type;
   BlockPrecondType precond_type;
+  smith::LinearSolver outer_solver = smith::LinearSolver::GMRES;
 };
 
 std::string BlockParamNameGenerator(const ::testing::TestParamInfo<BlockTestParams>& info)
@@ -73,7 +74,11 @@ std::string BlockParamNameGenerator(const ::testing::TestParamInfo<BlockTestPara
     }
     return "Unknown";
   };
-  return std::string(solver_to_str(info.param.solver_type)) + "_" + precond_to_str(info.param.precond_type);
+  std::string name = std::string(solver_to_str(info.param.solver_type)) + "_" + precond_to_str(info.param.precond_type);
+  if (info.param.outer_solver == smith::LinearSolver::FGMRES) {
+    name += "_FGMRES";
+  }
+  return name;
 }
 
 class MeshFixture : public testing::Test {
@@ -145,7 +150,7 @@ TEST_P(BlockPreconditionerTest, BlockSolve)
 
   // Block Preconditioner Options
   smith::LinearSolverOptions linear_options;
-  linear_options.linear_solver = smith::LinearSolver::GMRES;
+  linear_options.linear_solver = test_params.outer_solver;
   linear_options.relative_tol = 1.0e-10;
   linear_options.absolute_tol = 1.0e-14;
   linear_options.max_iterations = 100;
@@ -242,6 +247,12 @@ TEST_P(BlockPreconditionerTest, BlockSolve)
 
   EXPECT_LT(u_err, 5e-3);
   EXPECT_LT(sigma_err, 5e-2);
+  if (test_params.outer_solver == smith::LinearSolver::FGMRES) {
+    auto* fgmres = dynamic_cast<mfem::FGMRESSolver*>(&nonlinear_block_solver->nonlinear_solver_->linearSolver());
+    ASSERT_NE(fgmres, nullptr);
+    EXPECT_TRUE(fgmres->GetConverged());
+    EXPECT_TRUE(nonlinear_block_solver->nonlinear_solver_->nonlinearSolver().GetConverged());
+  }
   SUCCEED();
 }
 
@@ -257,7 +268,8 @@ INSTANTIATE_TEST_SUITE_P(BlockPrecondSweep, BlockPreconditionerTest,
                              BlockTestParams{BlockSolverType::Iterative, BlockPrecondType::SchurLower},
                              BlockTestParams{BlockSolverType::Iterative, BlockPrecondType::SchurUpper},
                              BlockTestParams{BlockSolverType::Iterative, BlockPrecondType::SchurDiag},
-                             BlockTestParams{BlockSolverType::Iterative, BlockPrecondType::SchurFull},
+                             BlockTestParams{BlockSolverType::Iterative, BlockPrecondType::SchurFull,
+                                             smith::LinearSolver::FGMRES},
 
                              // BoomerAMG solvers
                              BlockTestParams{BlockSolverType::BoomerAMG, BlockPrecondType::SchurLower},

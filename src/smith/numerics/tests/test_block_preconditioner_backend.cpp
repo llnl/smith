@@ -3,6 +3,7 @@
 #include "mfem.hpp"
 #include "smith/numerics/block_preconditioner.hpp"
 #include "smith/numerics/equation_solver.hpp"
+#include "smith/numerics/solver_with_preconditioner.hpp"
 #include "smith/infrastructure/application_manager.hpp"
 
 using namespace mfem;
@@ -25,6 +26,7 @@ struct BlockPrecTestParams {
   enum class SolverBackend
   {
     HypreBoomerAMG,
+    GMRESHypreAMG,
     Strumpack
   };
 
@@ -52,12 +54,13 @@ class BlockPreconditionerParamTest : public ::testing::TestWithParam<BlockPrecTe
 
 // ----------- Test Body ------------
 
-TEST_P(BlockPreconditionerParamTest, SolvesBlockSystemApproximately)
+TEST_P(BlockPreconditionerParamTest, SolvesBlockSystem)
 {
   const auto& params = GetParam();
 
   // Build FE problem
-  const int dim = 2, ne = 2, order = 1;
+  const int dim = 2, order = 1;
+  const int ne = params.backend == BlockPrecTestParams::SolverBackend::GMRESHypreAMG ? 8 : 2;
   Mesh mesh = Mesh::MakeCartesian2D(ne, ne, Element::QUADRILATERAL, 1, 1.0, 1.0);
   ParMesh pmesh(comm_, mesh);
   mesh.Clear();
@@ -65,6 +68,7 @@ TEST_P(BlockPreconditionerParamTest, SolvesBlockSystemApproximately)
   ParFiniteElementSpace fes(&pmesh, &fec);
 
   Array<int> ess_bdr(pmesh.bdr_attributes.Max());
+  ess_bdr = 0;
   ess_bdr[0] = 1;
   Array<int> ess_tdof_list;
   fes.GetEssentialTrueDofs(ess_bdr, ess_tdof_list);
@@ -129,6 +133,14 @@ TEST_P(BlockPreconditionerParamTest, SolvesBlockSystemApproximately)
       auto solver = std::make_unique<mfem::HypreBoomerAMG>();
       solver->SetPrintLevel(0);
       block_solvers.push_back(std::move(solver));
+    } else if (params.backend == BlockPrecTestParams::SolverBackend::GMRESHypreAMG) {
+      const LinearSolverOptions inner_options{.linear_solver = LinearSolver::GMRES,
+                                              .preconditioner = Preconditioner::HypreAMG,
+                                              .relative_tol = 1.0e-2,
+                                              .absolute_tol = 0.0,
+                                              .max_iterations = 100};
+      auto [solver, preconditioner] = buildLinearSolverAndPreconditioner(inner_options, comm_);
+      block_solvers.push_back(std::make_unique<SolverWithPreconditioner>(std::move(solver), std::move(preconditioner)));
     } else {
 #ifdef MFEM_USE_STRUMPACK
       block_solvers.push_back(std::make_unique<smith::StrumpackSolver>(0, comm_));
@@ -162,7 +174,34 @@ TEST_P(BlockPreconditionerParamTest, SolvesBlockSystemApproximately)
   if (rank_ == 0) {
     std::cout << "Test " << params.name << ", rel_err = " << rel_err << std::endl;
   }
-  ASSERT_LT(rel_err, params.rel_tol);
+  if (params.backend == BlockPrecTestParams::SolverBackend::GMRESHypreAMG) {
+    if (params.prec_kind == BlockPrecTestParams::PrecKind::Diagonal) {
+      // Verify the inner solves leave an error that the outer solver must reduce.
+      EXPECT_GT(rel_err, 1.0e-8);
+    }
+
+    const LinearSolverOptions options{.linear_solver = LinearSolver::FGMRES,
+                                      .preconditioner = Preconditioner::None,
+                                      .relative_tol = 1.0e-10,
+                                      .absolute_tol = 0.0,
+                                      .max_iterations = 100};
+    auto [solver, preconditioner] = buildLinearSolverAndPreconditioner(options, comm_);
+    auto* fgmres = dynamic_cast<mfem::FGMRESSolver*>(solver.get());
+    ASSERT_NE(fgmres, nullptr);
+    ASSERT_EQ(preconditioner.get(), nullptr);
+    fgmres->SetPreconditioner(*P);
+    fgmres->SetOperator(J);
+
+    x = 0.0;
+    fgmres->Mult(b, x);
+    EXPECT_TRUE(fgmres->GetConverged());
+
+    J.Mult(x, r);
+    r -= b;
+    EXPECT_LT(r.Norml2() / b.Norml2(), 1.0e-8);
+  } else {
+    ASSERT_LT(rel_err, params.rel_tol);
+  }
 
   if (C) delete C;
 }
@@ -183,7 +222,17 @@ INSTANTIATE_TEST_SUITE_P(
         // BlockSchurPreconditioner + HypreBoomerAMG on [A C; C A]
         BlockPrecTestParams{BlockPrecTestParams::BlockPattern::Full2x2, BlockPrecTestParams::PrecKind::Schur,
                             smith::BlockTriangularType::Lower, smith::BlockSchurType::Full, "SchurFull_HypreBoomerAMG",
-                            1e-1, BlockPrecTestParams::SolverBackend::HypreBoomerAMG}),
+                            1e-1, BlockPrecTestParams::SolverBackend::HypreBoomerAMG},
+        // FGMRES with tolerance-stopped GMRES + AMG sub-solvers.
+        BlockPrecTestParams{BlockPrecTestParams::BlockPattern::Diagonal2x2, BlockPrecTestParams::PrecKind::Diagonal,
+                            smith::BlockTriangularType::Lower, smith::BlockSchurType::Full, "Diag_GMRES_HypreAMG", 1e-1,
+                            BlockPrecTestParams::SolverBackend::GMRESHypreAMG},
+        BlockPrecTestParams{BlockPrecTestParams::BlockPattern::Lower2x2, BlockPrecTestParams::PrecKind::Triangular,
+                            smith::BlockTriangularType::Lower, smith::BlockSchurType::Full, "TriLower_GMRES_HypreAMG",
+                            1e-1, BlockPrecTestParams::SolverBackend::GMRESHypreAMG},
+        BlockPrecTestParams{BlockPrecTestParams::BlockPattern::Full2x2, BlockPrecTestParams::PrecKind::Schur,
+                            smith::BlockTriangularType::Lower, smith::BlockSchurType::Full, "SchurFull_GMRES_HypreAMG",
+                            1e-1, BlockPrecTestParams::SolverBackend::GMRESHypreAMG}),
     [](const ::testing::TestParamInfo<BlockPrecTestParams>& param_info) { return param_info.param.name; });
 
 #ifdef MFEM_USE_STRUMPACK
