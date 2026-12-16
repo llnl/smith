@@ -55,7 +55,7 @@ void BoundaryConditionManager::addEssentialByTrueDofs(const mfem::Array<int>& tr
 
 int BoundaryConditionManager::globalEssentialTrueDofCount(MPI_Comm comm) const
 {
-  const int local_count = allEssentialTrueDofs().Size();
+  int local_count = allEssentialTrueDofs().Size();
   int global_count = 0;
   MPI_Allreduce(&local_count, &global_count, 1, MPI_INT, MPI_SUM, comm);
   return global_count;
