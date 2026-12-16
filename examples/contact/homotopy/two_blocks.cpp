@@ -47,10 +47,6 @@ using DensitySpace = smith::L2<order - 1>;
 using SolidForm =
     smith::FunctionalWeakForm<dim, DisplacementSpace,
                               smith::Parameters<DisplacementSpace, DisplacementSpace, DisplacementSpace, DensitySpace>>;
-using Matrix = mfem::HypreParMatrix;
-using Vector = mfem::Vector;
-
-bool root() { return mfem::Mpi::WorldRank() == 0; }
 
 // All decisions that control a subsequent collective must be collective.
 bool any(bool local)
@@ -60,23 +56,7 @@ bool any(bool local)
   return global != 0;
 }
 
-double globalMax(double v)
-{
-  double result = 0.0;
-  MPI_Allreduce(&v, &result, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
-  return result;
-}
-
-double globalMin(double v)
-{
-  double result = 0.0;
-  MPI_Allreduce(&v, &result, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
-  return result;
-}
-
-double norm2(const Vector& v) { return std::sqrt(mfem::InnerProduct(MPI_COMM_WORLD, v, v)); }
-
-bool finiteLocal(const Vector& v)
+bool finiteLocal(const mfem::Vector& v)
 {
   const auto* data = v.HostRead();
   for (int i = 0; i < v.Size(); ++i) {
@@ -94,26 +74,13 @@ bool finiteLocal(const mfem::SparseMatrix& a)
   return true;
 }
 
-bool finiteLocal(const Matrix& a)
+bool finiteLocal(const mfem::HypreParMatrix& a)
 {
   mfem::SparseMatrix diag, offd;
   HYPRE_BigInt* colmap = nullptr;
   a.GetDiag(diag);
   a.GetOffd(offd, colmap);
   return finiteLocal(diag) && finiteLocal(offd);
-}
-
-// Two ranks can have identical local values while another rank has changed.
-// Never make a cache decision using only a local comparison.
-bool sameLocal(const Vector& a, const Vector& b)
-{
-  if (a.Size() != b.Size()) return false;
-  const auto* aa = a.HostRead();
-  const auto* bb = b.HostRead();
-  for (int i = 0; i < a.Size(); ++i) {
-    if (aa[i] != bb[i]) return false;
-  }
-  return true;
 }
 
 struct Options {
@@ -162,7 +129,7 @@ class CheckedMortar : public smith::ContactData {
   // signed_pressure follows Smith's convention: compression is negative.
   // Always refresh geometry and pressure, including on a retry after failure.
   // Mirrors ContactData's update sequence, but returns Tribol's status.
-  int updateChecked(const Vector& shape, const Vector& u, const Vector& signed_pressure)
+  int updateChecked(const mfem::Vector& shape, const mfem::Vector& u, const mfem::Vector& signed_pressure)
   {
     setDisplacements(shape, u);
     setPressures(signed_pressure);
@@ -174,12 +141,12 @@ class CheckedMortar : public smith::ContactData {
     return tribol::update(0, 0.0, dt);
   }
 
-  std::unique_ptr<Matrix> gapJacobian() const
+  std::unique_ptr<mfem::HypreParMatrix> gapJacobian() const
   {
     auto blocks = interaction().jacobianContribution();
     if (!blocks || blocks->IsZeroBlock(1, 0)) return nullptr;
-    const auto* g = dynamic_cast<const Matrix*>(&blocks->GetBlock(1, 0));
-    return g ? std::make_unique<Matrix>(*g) : nullptr;
+    const auto* g = dynamic_cast<const mfem::HypreParMatrix*>(&blocks->GetBlock(1, 0));
+    return g ? std::make_unique<mfem::HypreParMatrix>(*g) : nullptr;
   }
 };
 
@@ -190,7 +157,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
  public:
   FrictionlessContactProblem(std::shared_ptr<smith::Mesh> mesh, std::shared_ptr<SolidForm> solid,
                              std::vector<smith::FieldPtr> fields, CheckedMortar& mortar, const mfem::Array<int>& fixed,
-                             const mfem::Array<int>& driven, const Vector& u_dc, const Options& options)
+                             const mfem::Array<int>& driven, const mfem::Vector& u_dc, const Options& options)
       : InequalityConstrainedHomotopyProblem(fixed, driven, u_dc),
         mesh_(std::move(mesh)),
         solid_(std::move(solid)),
@@ -244,7 +211,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
 
     // Calibrate coverage at the known matching, undeformed interface, not at
     // a pressure-dependent active set or the possibly deformed initial point.
-    Vector zero(nu);
+    mfem::Vector zero(nu);
     zero = 0.0;
     MFEM_VERIFY(prepare(zero), "unable to evaluate reference mortar geometry");
     reference_coverage_.SetSize(nc);
@@ -254,69 +221,69 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     MFEM_VERIFY(!any(bad), "reference mortar coverage/sign check failed; inspect gap convention and pressure mask");
     coverage_ready_ = true;
     invalidate();
-    if (root()) {
+    if (mfem::Mpi::Root()) {
       std::cout << "Unilateral contact: " << GetDimxGlb() << " pressure dofs, " << GetDimyGlb()
                 << " free displacement dofs\n";
     }
   }
 
   // Full displacement reconstruction, including prescribed boundary values.
-  Vector fullDisplacement(const Vector& y) const
+  mfem::Vector fullDisplacement(const mfem::Vector& y) const
   {
-    Vector u(dimufull_);
+    mfem::Vector u(dimufull_);
     prolongation_->Mult(y, u);
     u += uDC_;
     return u;
   }
-  Vector fullPressure(const Vector& p) const
+  mfem::Vector fullPressure(const mfem::Vector& p) const
   {
-    Vector p_full(mortar_.numPressureDofs());
+    mfem::Vector p_full(mortar_.numPressureDofs());
     pressure_P_->Mult(p, p_full);
     return p_full;
   }
 
-  Vector displacementFromSolution(const Vector& X) const
+  mfem::Vector displacementFromSolution(const mfem::Vector& X) const
   {
-    Vector y(GetDimy());
+    mfem::Vector y(GetDimy());
     for (int i = 0; i < y.Size(); ++i) y[i] = X[GetDimx() + i];
     return fullDisplacement(y);
   }
 
   // The five base callbacks take full displacement and REDUCED multipliers.
   // The gap Jacobian returned here has only structural nonmortar rows.
-  Vector residual(const Vector& u, bool) const override
+  mfem::Vector residual(const mfem::Vector& u, bool) const override
   {
     MFEM_VERIFY(prepare(u), "residual requested at invalid configuration");
     return elastic_residual_;
   }
 
-  Matrix* residualJacobian(const Vector& u, bool, bool) override
+  mfem::HypreParMatrix* residualJacobian(const mfem::Vector& u, bool, bool) override
   {
     MFEM_VERIFY(prepare(u), "elastic Jacobian requested at invalid configuration");
     return elastic_jac_.get();
   }
 
-  Vector constraint(const Vector& u, bool) const override
+  mfem::Vector constraint(const mfem::Vector& u, bool) const override
   {
     MFEM_VERIFY(prepare(u), "gap requested at invalid configuration");
     return gap_;
   }
 
-  Matrix* constraintJacobian(const Vector& u, bool, bool) override
+  mfem::HypreParMatrix* constraintJacobian(const mfem::Vector& u, bool, bool) override
   {
     MFEM_VERIFY(prepare(u), "gap Jacobian requested at invalid configuration");
     return gap_jac_.get();
   }
 
-  Vector constraintJacobianTvp(const Vector& u, const Vector& p, bool, bool) const override
+  mfem::Vector constraintJacobianTvp(const mfem::Vector& u, const mfem::Vector& p, bool, bool) const override
   {
     MFEM_VERIFY(prepare(u), "gap transpose requested at invalid configuration");
-    Vector result(dimufull_);
+    mfem::Vector result(dimufull_);
     gap_jac_->MultTranspose(p, result);
     return result;  // G^T p, NOT the signed Smith force
   }
 
-  void F(const Vector& p, const Vector& y, Vector& f, int& eval_err, bool = true) const override
+  void F(const mfem::Vector& p, const mfem::Vector& y, mfem::Vector& f, int& eval_err, bool = true) const override
   {
     f = 0.0;  // defined finite output even on a rejected evaluation
     if (any(!finiteLocal(p) || !finiteLocal(y))) {
@@ -327,7 +294,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     if (!eval_err) f.Set(1.0, gap_);
   }
 
-  void Q(const Vector& p, const Vector& y, Vector& q, int& eval_err, bool = true) const override
+  void Q(const mfem::Vector& p, const mfem::Vector& y, mfem::Vector& q, int& eval_err, bool = true) const override
   {
     q = 0.0;
     if (any(!finiteLocal(p) || !finiteLocal(y))) {
@@ -340,9 +307,9 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
       eval_err = 1;
       return;
     }
-    Vector force(dimufull_);
+    mfem::Vector force(dimufull_);
     gap_jac_->MultTranspose(p, force);
-    Vector eq(elastic_residual_);
+    mfem::Vector eq(elastic_residual_);
     eq.Add(-1.0, force);  // r(u) - G(u)^T p
     if (any(!finiteLocal(eq))) {
       eval_err = 1;
@@ -360,7 +327,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
 
   bool checkOperators(double opening)
   {
-    Vector u(dimufull_);
+    mfem::Vector u(dimufull_);
     u = 0.0;
     u.Add(opening, opening_direction_);
     if (!prepare(u)) return false;
@@ -368,30 +335,32 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     bool bad = false;
     for (int i = 0; i < gap_.Size(); ++i) bad |= !(gap_[i] > 0.0);
     if (any(bad)) {
-      if (root()) std::cerr << "Opening test did not produce positive gaps on every retained row\n";
+      if (mfem::Mpi::Root()) std::cerr << "Opening test did not produce positive gaps on every retained row\n";
       return false;
     }
     // Pure normal direction for this baseline test: tangential perturbations
     // could change the overlap topology at the matching outer edges.
-    Vector d(opening_direction_);
-    Vector gd(GetDimx());
+    mfem::Vector d(opening_direction_);
+    mfem::Vector gd(GetDimx());
     gap_jac_->Mult(d, gd);
-    const double scale = std::max(1.e-14, norm2(gd));
+    const double scale = std::max(1.e-14, mfem::GlobalLpNorm(2, gd.Norml2(), MPI_COMM_WORLD));
     double best_relative = std::numeric_limits<double>::infinity();
-    if (root()) std::cout << "Gap derivative check at an open interface:\n  h              relative central-FD error\n";
+    if (mfem::Mpi::Root()) {
+      std::cout << "Gap derivative check at an open interface:\n  h              relative central-FD error\n";
+    }
     for (double h : {opening * 0.1, opening * 0.01, opening * 0.001, opening * 0.0001}) {
-      Vector up(u), um(u);
+      mfem::Vector up(u), um(u);
       up.Add(h, d);
       um.Add(-h, d);
       if (!prepare(up)) return false;
-      Vector fd(gap_);
+      mfem::Vector fd(gap_);
       if (!prepare(um)) return false;
       fd -= gap_;
       fd *= 0.5 / h;
       fd -= gd;
-      const double error = norm2(fd) / scale;
+      const double error = mfem::GlobalLpNorm(2, fd.Norml2(), MPI_COMM_WORLD) / scale;
       best_relative = std::min(best_relative, error);
-      if (root()) std::cout << "  " << h << "    " << error << '\n';
+      if (mfem::Mpi::Root()) std::cout << "  " << h << "    " << error << '\n';
     }
     // Check that the chosen variational force (-G^T p) agrees with Smith's
     // native signed force on a separated, deliberately noncomplementary point.
@@ -399,30 +368,30 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     u.Add(-opts_.initial_gap, opening_direction_);
 
     if (!prepare(u)) return false;
-    Vector p(GetDimx()), signed_p(mortar_.numPressureDofs()), expected(dimufull_);
+    mfem::Vector p(GetDimx()), signed_p(mortar_.numPressureDofs()), expected(dimufull_);
     p = 1.0;
     pressure_P_->Mult(p, signed_p);
     signed_p *= -1.0;
     gap_jac_->MultTranspose(p, expected);
     expected *= -1.0;
-    const double force_scale = std::max(1.e-14, norm2(expected));
+    const double force_scale = std::max(1.e-14, mfem::GlobalLpNorm(2, expected.Norml2(), MPI_COMM_WORLD));
     bool success = stage("native force comparison", [&]() {
       const int status = mortar_.updateChecked(shape_, u, signed_p);
       return status == 0;
     });
-    Vector actual;
+    mfem::Vector actual;
     if (success) {
       success = stage("native force assembly", [&]() {
         auto f = mortar_.forces();
-        actual = Vector(f);
+        actual = mfem::Vector(f);
         return actual.Size() == dimufull_ && finiteLocal(actual);
       });
     }
     invalidate();  // the optional test changed Tribol's pressure/geometry
     if (!success) return false;
     actual -= expected;
-    double force_error = norm2(actual) / force_scale;
-    if (root()) std::cout << "Relative native force vs -G^T p error: " << force_error << '\n';
+    double force_error = mfem::GlobalLpNorm(2, actual.Norml2(), MPI_COMM_WORLD) / force_scale;
+    if (mfem::Mpi::Root()) std::cout << "Relative native force vs -G^T p error: " << force_error << '\n';
     return best_relative < 1.e-4 && force_error < 1.e-4;
   }
 
@@ -430,14 +399,14 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
   // Moving the upper block's contact nodes up by two unit lengths inverts
   // the adjacent upper elements with its top held fixed. This does not
   // intentionally send invalid geometry into Tribol.
-  bool checkRejection(const Vector& p, const Vector& y)
+  bool checkRejection(const mfem::Vector& p, const mfem::Vector& y)
   {
-    Vector g(GetDimx()), q(GetDimy()), reduced_opening(GetDimy());
+    mfem::Vector g(GetDimx()), q(GetDimy()), reduced_opening(GetDimy());
     int ef = 0, eq = 0;
     F(p, y, g, ef);
     Q(p, y, q, eq);
     if (ef || eq) return false;
-    Vector g_good(g), q_good(q), y_bad(y);
+    mfem::Vector g_good(g), q_good(q), y_bad(y);
     restriction_->Mult(opening_direction_, reduced_opening);
     y_bad.Add(2.0, reduced_opening);
     F(p, y_bad, g, ef);
@@ -448,22 +417,23 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     Q(p, y, q, eq, false);
     g -= g_good;
     q -= q_good;
-    const double g_error = norm2(g), q_error = norm2(q);
+    const double g_error = mfem::GlobalLpNorm(2, g.Norml2(), MPI_COMM_WORLD);
+    const double q_error = mfem::GlobalLpNorm(2, q.Norml2(), MPI_COMM_WORLD);
     const bool recovered = !ef && !eq && g_error < 1.e-10 && q_error < 1.e-10;
-    if (root())
+    if (mfem::Mpi::Root())
       std::cout << "Invalid trial rejected: " << rejected << "; valid-point recovery: " << recovered
                 << "; gap/residual changes = " << g_error << ", " << q_error << '\n';
     return rejected && recovered;
   }
 
-  bool report(const Vector& p, const Vector& y, bool write_csv, double tolerance)
+  bool report(const mfem::Vector& p, const mfem::Vector& y, bool write_csv, double tolerance)
   {
-    Vector g(GetDimx()), q(GetDimy());
+    mfem::Vector g(GetDimx()), q(GetDimy());
     int ef = 0, eq = 0;
     F(p, y, g, ef);
     Q(p, y, q, eq);
     if (ef || eq) {
-      if (root()) std::cerr << "Final point failed evaluation; no valid diagnostics\n";
+      if (mfem::Mpi::Root()) std::cerr << "Final point failed evaluation; no valid diagnostics\n";
       return false;
     }
     double gmin = std::numeric_limits<double>::infinity();
@@ -477,17 +447,18 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
       comp = std::max(comp, std::abs(p[i] * g[i]));
       natural = std::max(natural, std::abs(std::min(p[i], g[i])));
     }
-    gmin = globalMin(gmin);
-    pmin = globalMin(pmin);
-    gmax = globalMax(gmax);
-    pmax = globalMax(pmax);
-    const double qinf = globalMax(q.Normlinf());
-    const double ql2 = norm2(q);
-    comp = globalMax(comp);
-    natural = globalMax(natural);
+    double qinf = q.Normlinf();
+    MPI_Allreduce(MPI_IN_PLACE, &gmin, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &pmin, 1, MPI_DOUBLE, MPI_MIN, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &gmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &pmax, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &qinf, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    const double ql2 = mfem::GlobalLpNorm(2, q.Norml2(), MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &comp, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
+    MPI_Allreduce(MPI_IN_PLACE, &natural, 1, MPI_DOUBLE, MPI_MAX, MPI_COMM_WORLD);
     const double gap_violation = std::max(0.0, -gmin);
     const double pressure_violation = std::max(0.0, -pmin);
-    if (root()) {
+    if (mfem::Mpi::Root()) {
       std::cout << std::scientific << std::setprecision(8) << "Final unscaled diagnostics (mortar-integrated gaps):\n"
                 << "  ||Q||_2, ||Q||_inf      : " << ql2 << ", " << qinf << '\n'
                 << "  min/max gap             : " << gmin << ", " << gmax << '\n'
@@ -526,16 +497,16 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
   const std::vector<double> weights_{1.0, 0.0, 0.0, 0.0};
   mfem::Array<int> retained_;
   std::unique_ptr<HYPRE_BigInt[]> full_pressure_offsets_, pressure_offsets_;
-  std::unique_ptr<Matrix> pressure_R_, pressure_P_;
-  Vector opening_direction_, reference_coverage_;
+  std::unique_ptr<mfem::HypreParMatrix> pressure_R_, pressure_P_;
+  mfem::Vector opening_direction_, reference_coverage_;
   bool coverage_ready_ = false;
 
   // A single trial cache, keyed by actual full displacement on ALL ranks.
   // Invalid trials never become valid cached values. Accepted configurations
   // are rebuilt when revisited even if the solver says new_pt=false.
   mutable bool have_cache_ = false, cache_valid_ = false;
-  mutable Vector cached_u_, gap_, elastic_residual_;
-  mutable std::unique_ptr<Matrix> gap_jac_, elastic_jac_;
+  mutable mfem::Vector cached_u_, gap_, elastic_residual_;
+  mutable std::unique_ptr<mfem::HypreParMatrix> gap_jac_, elastic_jac_;
   mutable int rejection_count_ = 0;
 
   void invalidate() const { have_cache_ = cache_valid_ = false; }
@@ -544,7 +515,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
   {
     cache_valid_ = false;
     ++rejection_count_;
-    if (root() && opts_.print_level > 0) std::cerr << "[contact trial rejected] " << why << '\n';
+    if (mfem::Mpi::Root() && opts_.print_level > 0) std::cerr << "[contact trial rejected] " << why << '\n';
     return false;
   }
 
@@ -563,7 +534,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     return !any(!local_ok);
   }
 
-  bool geometryValid(const Vector& u) const
+  bool geometryValid(const mfem::Vector& u) const
   {
     // With shape=0, F = I + grad_X u. Sample a 3x3x3 tensor grid including
     // corners and faces of each Q1 hex. Also check the tangential area stretch
@@ -598,9 +569,22 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     return ok;
   }
 
-  bool prepare(const Vector& u) const
+  bool prepare(const mfem::Vector& u) const
   {
-    if (!any(!have_cache_ || !sameLocal(u, cached_u_))) return cache_valid_;
+    // Two ranks can have identical local values while another rank has changed.
+    // Never make a cache decision using only a local comparison.
+    bool same_u = have_cache_ && u.Size() == cached_u_.Size();
+    if (same_u) {
+      const auto* current = u.HostRead();
+      const auto* cached = cached_u_.HostRead();
+      for (int i = 0; i < u.Size(); ++i) {
+        if (current[i] != cached[i]) {
+          same_u = false;
+          break;
+        }
+      }
+    }
+    if (!any(!have_cache_ || !same_u)) return cache_valid_;
     have_cache_ = true;
     cache_valid_ = false;
     cached_u_ = u;
@@ -611,7 +595,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
 
     // The gap is independent of pressure. Zero the native pressure before
     // the mortar update so a previous check/rejected trial cannot pollute it.
-    Vector zero_p(mortar_.numPressureDofs());
+    mfem::Vector zero_p(mortar_.numPressureDofs());
     zero_p = 0.0;
     int update_status = 0;
     if (!stage("Tribol update", [&]() {
@@ -623,14 +607,14 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
         }))
       return reject("Tribol reported an update error");
 
-    Vector raw_gap;
+    mfem::Vector raw_gap;
     if (!stage("mortar gap", [&]() {
           auto g = mortar_.interaction().gaps();
-          raw_gap = Vector(g);
+          raw_gap = mfem::Vector(g);
           return raw_gap.Size() == mortar_.numPressureDofs() && finiteLocal(raw_gap);
         }))
       return reject("invalid mortar gap");
-    std::unique_ptr<Matrix> raw_jac;
+    std::unique_ptr<mfem::HypreParMatrix> raw_jac;
     if (!stage("mortar Jacobian", [&]() {
           raw_jac = mortar_.gapJacobian();
           return raw_jac && raw_jac->Height() == raw_gap.Size() && raw_jac->Width() == dimufull_ &&
@@ -643,7 +627,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     gap_jac_.reset(mfem::ParMult(pressure_R_.get(), raw_jac.get(), true));
     if (any(!finiteLocal(gap_) || !finiteLocal(*gap_jac_))) return reject("invalid reduced mortar operators");
     if (coverage_ready_ && opts_.min_coverage > 0.0) {
-      Vector coverage(GetDimx());
+      mfem::Vector coverage(GetDimx());
       gap_jac_->Mult(opening_direction_, coverage);
       bool bad = !finiteLocal(coverage);
       for (int i = 0; i < coverage.Size(); ++i) {
@@ -657,7 +641,7 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     // whose next linearization would fail. Optimize this later if needed.
     if (!stage("elastic residual", [&]() {
           auto value = solid_->residual(time_, &shape_, smith::getConstFieldPointers(fields_));
-          elastic_residual_ = Vector(value);
+          elastic_residual_ = mfem::Vector(value);
           return elastic_residual_.Size() == dimufull_ && finiteLocal(elastic_residual_);
         }))
       return reject("nonfinite/failed elastic residual");
@@ -671,15 +655,6 @@ class FrictionlessContactProblem final : public InequalityConstrainedHomotopyPro
     return true;
   }
 };
-
-mfem::Array<int> boundaryDofs(const mfem::ParFiniteElementSpace& fes, int attr)
-{
-  mfem::Array<int> marker(fes.GetParMesh()->bdr_attributes.Max()), tdofs;
-  marker = 0;
-  marker[attr - 1] = 1;
-  fes.GetEssentialTrueDofs(marker, tdofs);
-  return tdofs;
-}
 }  // namespace
 
 int main(int argc, char** argv)
@@ -789,14 +764,20 @@ int main(int argc, char** argv)
     return smith::tuple{body, 0.0 * smith::get<smith::DERIVATIVE>(X)};
   });
 
-  auto fixed = boundaryDofs(states[0].space(), bottom);
-  auto driven = boundaryDofs(states[0].space(), top);
+  mfem::Array<int> fixed, driven;
+  mfem::Array<int> boundary_marker(states[0].space().GetParMesh()->bdr_attributes.Max());
+  boundary_marker = 0;
+  boundary_marker[bottom - 1] = 1;
+  states[0].space().GetEssentialTrueDofs(boundary_marker, fixed);
+  boundary_marker = 0;
+  boundary_marker[top - 1] = 1;
+  states[0].space().GetEssentialTrueDofs(boundary_marker, driven);
   states[0].setFromFieldFunction([&](smith::tensor<double, dim>) {
     smith::tensor<double, dim> u{};
     u[dim - 1] = opts.displacement;
     return u;
   });
-  Vector u_dc(states[0]);
+  mfem::Vector u_dc(states[0]);
   // Base class retains only driven boundary values and zeros all others.
   states[0] = 0.0;
 
@@ -812,23 +793,25 @@ int main(int argc, char** argv)
   auto& y0 = X0.GetBlock(1);
 
   if ((opts.check_operators || opts.check_only) && !problem.checkOperators(opts.probe_opening)) {
-    if (root()) std::cerr << "Operator verification FAILED; not starting the solve\n";
+    if (mfem::Mpi::Root()) std::cerr << "Operator verification FAILED; not starting the solve\n";
     return 2;
   }
   if ((opts.check_rejection || opts.check_only) && !problem.checkRejection(p0, y0)) {
-    if (root()) std::cerr << "Rejection/recovery verification FAILED; not starting the solve\n";
+    if (mfem::Mpi::Root()) std::cerr << "Rejection/recovery verification FAILED; not starting the solve\n";
     return 3;
   }
   if (opts.check_only) return 0;
 
   // The solver requires a valid initial point. A rejected initial point is
   // NOT recoverable by reducing a trial step; report it before solver.Mult.
-  Vector f0(problem.GetDimx()), q0(problem.GetDimy());
+  mfem::Vector f0(problem.GetDimx()), q0(problem.GetDimy());
   int ef = 0, eq = 0;
   problem.F(p0, y0, f0, ef);
   problem.Q(p0, y0, q0, eq);
   if (ef || eq) {
-    if (root()) std::cerr << "Invalid initial point. Reduce prescribed displacement or improve the initial guess.\n";
+    if (mfem::Mpi::Root()) {
+      std::cerr << "Invalid initial point. Reduce prescribed displacement or improve the initial guess.\n";
+    }
     return 4;
   }
 
@@ -843,8 +826,8 @@ int main(int argc, char** argv)
   solver.SetEarlyTermination(false);
   solver.Mult(X0, Xf);
   const bool converged = !any(!solver.GetConverged());
-  if (root()) std::cout << "HomotopySolver converged: " << converged << '\n';
-  // GetBlock is a view into Xf (solver writes through a flat Vector view).
+  if (mfem::Mpi::Root()) std::cout << "HomotopySolver converged: " << converged << '\n';
+  // GetBlock is a view into Xf (solver writes through a flat mfem::Vector view).
   // Synchronize the block view after solver.Mult for MFEM memory bookkeeping.
   Xf.SyncToBlocks();
   const bool verified = problem.report(Xf.GetBlock(0), Xf.GetBlock(1), opts.write_csv != 0, 10.0 * opts.tol);
