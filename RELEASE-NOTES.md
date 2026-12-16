@@ -26,6 +26,9 @@ The Smith project release numbers follow [Semantic Versioning](http://semver.org
 
 ### Fixed
 
+- Smith now disables CMake's default paths when finding configured TPLs. This prevents CMake's usual fallback to
+  `CMAKE_PREFIX_PATH` or system paths when a configured TPL is absent.
+
 ## [Version 0.2.0] - Release date 2026-10-15
 
 ### Added
