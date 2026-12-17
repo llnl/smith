@@ -17,6 +17,7 @@ The Smith project release numbers follow [Semantic Versioning](http://semver.org
 ## [Unreleased] - Release date yyyy-mm-dd
 
 ### Added
+- Added `ComposableWeakForm` which supports elimination of variables through constraints that are given by other `WeakForm`s.
 
 ### Removed
 
