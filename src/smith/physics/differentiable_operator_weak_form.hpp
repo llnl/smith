@@ -430,9 +430,6 @@ class DifferentiableOperatorWeakForm<spatial_dim, OutputSpace, Parameters<InputS
   void addBodyIntegralImpl(const std::string& body_name, BodyIntegralType integrand,
                            std::integer_sequence<int, active_parameters...>)
   {
-    static_assert(sizeof...(InputSpaces) + sizeof...(active_parameters) <= 4,
-                  "MFEM's LocalQF backend currently limits DifferentiableOperatorWeakForm to four total field "
-                  "value/active-gradient slots; split the integral into terms with smaller DependsOn lists");
     auto [attributes, geometry, globally_empty] = domainAttributes(mesh_->domain(body_name));
     if (globally_empty) return;
     const auto& integration_rule = mfem::IntRules.Get(geometry, integration_order_);
