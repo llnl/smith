@@ -518,7 +518,7 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
       SCOPED_TRACE(column);
       mfem::Vector direction(input_size), action(local_size), rhs(local_size);
       direction = 0.0;
-      if (column >= first && column < first + input_size) direction[column - first] = 1.0;
+      if (column >= first && column < first + input_size) direction[static_cast<int>(column - first)] = 1.0;
       b->Mult(direction, rhs);
       jacobian->Mult(direction, action);
       const auto* rhs_data = rhs.HostRead();

@@ -778,14 +778,24 @@ class ComposableWeakForm : public WeakForm {
     const auto* offsets = dCp_dp_factors.block_offsets.HostRead();
     const auto* diag_rows = mfem::HostRead(dCp_du.GetDiagMemoryI(), num_rows + 1);
     const auto* offd_rows = mfem::HostRead(dCp_du.GetOffdMemoryI(), num_rows + 1);
-    const auto* diag_columns = mfem::HostRead(dCp_du.GetDiagMemoryJ(), diag_rows[num_rows]);
-    const auto* offd_columns = mfem::HostRead(dCp_du.GetOffdMemoryJ(), offd_rows[num_rows]);
+    HYPRE_BigInt* offd_column_map;
+    HYPRE_Int offd_num_columns;
+    dCp_du.GetOffdColMap(offd_column_map, offd_num_columns);
+    // MFEM's local sparse storage and mapping arrays use int indices.
+    SLIC_ERROR_IF(diag_rows[num_rows] > std::numeric_limits<int>::max() ||
+                      offd_rows[num_rows] > std::numeric_limits<int>::max() ||
+                      offd_num_columns > std::numeric_limits<int>::max(),
+                  "ComposableWeakForm: auxiliary Jacobian exceeds local CSR capacity");
+    const int num_diag_entries = static_cast<int>(diag_rows[num_rows]);
+    const int num_offd_entries = static_cast<int>(offd_rows[num_rows]);
+    const auto* diag_columns = mfem::HostRead(dCp_du.GetDiagMemoryJ(), num_diag_entries);
+    const auto* offd_columns = mfem::HostRead(dCp_du.GetOffdMemoryJ(), num_offd_entries);
 
     // Build J_k, the unique columns of partial_u C_p in each block. Keep local and
     // remote column indices separate so the result can reuse dCp_du's offd map.
     mfem::Array<int> diag_block_columns, offd_block_columns;
     mfem::Array<int> diag_block_offsets(num_blocks + 1), offd_block_offsets(num_blocks + 1);
-    mfem::Array<int> diag_to_rhs(diag_rows[num_rows]), offd_to_rhs(offd_rows[num_rows]);
+    mfem::Array<int> diag_to_rhs(num_diag_entries), offd_to_rhs(num_offd_entries);
     mfem::Array<int> rhs_offsets(num_blocks + 1);
     mfem::Array<int> aux_diag_rows(num_rows + 1), aux_offd_rows(num_rows + 1);
     // seed the offsets with a 0 for the first index
@@ -814,15 +824,16 @@ class ComposableWeakForm : public WeakForm {
         std::sort(entries.begin(), entries.end());
         const int block_start = block_columns.Size();
         for (const auto& [column, entry] : entries) {
-          if (block_columns.Size() == block_start || block_columns.Last() != column) block_columns.Append(column);
+          if (block_columns.Size() == block_start || block_columns.Last() != column)
+            block_columns.Append(static_cast<int>(column));
           entry_to_rhs[entry] = rhs_column_offset + block_columns.Size() - block_start - 1;
         }
         return block_columns.Size() - block_start;
       };
-      const int ndiag =
-          make_rhs_mapping(diag_rows[start], diag_rows[end], diag_columns, diag_block_columns, diag_to_rhs, 0);
-      const int noffd =
-          make_rhs_mapping(offd_rows[start], offd_rows[end], offd_columns, offd_block_columns, offd_to_rhs, ndiag);
+      const int ndiag = make_rhs_mapping(static_cast<int>(diag_rows[start]), static_cast<int>(diag_rows[end]),
+                                         diag_columns, diag_block_columns, diag_to_rhs, 0);
+      const int noffd = make_rhs_mapping(static_cast<int>(offd_rows[start]), static_cast<int>(offd_rows[end]),
+                                         offd_columns, offd_block_columns, offd_to_rhs, ndiag);
       diag_block_offsets[b + 1] = diag_block_columns.Size();
       offd_block_offsets[b + 1] = offd_block_columns.Size();
       const auto block_size =
@@ -865,9 +876,6 @@ class ComposableWeakForm : public WeakForm {
     // invert each block in place into rhs
     dCp_dp_factors.solve(rhs_offsets, rhs);
 
-    HYPRE_BigInt* offd_column_map;
-    HYPRE_Int offd_num_columns;
-    dCp_du.GetOffdColMap(offd_column_map, offd_num_columns);
     auto make_sparse = [num_rows](const mfem::Array<int>& rows, int width) {
       // Use MFEM's configured allocator, including Umpire host memory on GPU builds.
       auto matrix = std::make_unique<mfem::SparseMatrix>(num_rows, width, 0);
@@ -879,7 +887,7 @@ class ComposableWeakForm : public WeakForm {
       return matrix;
     };
     auto aux_diag = make_sparse(aux_diag_rows, dCp_du.Width());
-    auto aux_offd = make_sparse(aux_offd_rows, offd_num_columns);
+    auto aux_offd = make_sparse(aux_offd_rows, static_cast<int>(offd_num_columns));
     const auto* diag_starts = diag_block_offsets.Read();
     const auto* offd_starts = offd_block_offsets.Read();
     const auto* diag_cols = diag_block_columns.Read();
