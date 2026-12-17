@@ -38,6 +38,7 @@ set(physics_headers
     weak_form.hpp
     functional_weak_form.hpp
     differentiable_operator_weak_form.hpp
+    dfem_solid_mechanics_system.hpp
     scalar_objective.hpp
     functional_objective.hpp
     constraint.hpp
