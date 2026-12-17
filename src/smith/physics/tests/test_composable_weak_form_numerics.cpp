@@ -386,7 +386,9 @@ void checkAuxiliarySolves(bool matrix_free)
     auto* direction_data = direction.HostWrite();
     for (int i = 0; i < n; ++i) direction_data[i] = std::sin((pass + 1) * (i + 0.3));
     form.jvp(time_info, &shape_displacement, fields, {}, nullptr, {&direction}, {}, &action);
-    inverse.Mult(direction, correction);
+    // The vector overload copies on device, then solves through a raw host pointer.
+    // Explicit host access keeps the reference solution's memory flags consistent.
+    inverse.Mult(direction.HostRead(), correction.HostWrite());
     const auto* action_data = action.HostRead();
     const auto* correction_data = correction.HostRead();
     const auto* direction_values = direction.HostRead();
@@ -396,7 +398,7 @@ void checkAuxiliarySolves(bool matrix_free)
     sensitivity = 0.75;
     shape_sensitivity = -0.5;
     form.vjp(time_info, &shape_displacement, fields, {}, &direction, &shape_sensitivity, {&sensitivity}, {});
-    transpose_inverse.Mult(direction, correction);
+    transpose_inverse.Mult(direction.HostRead(), correction.HostWrite());
     const auto* sensitivity_data = sensitivity.HostRead();
     const auto* shape_sensitivity_data = shape_sensitivity.HostRead();
     correction_data = correction.HostRead();
