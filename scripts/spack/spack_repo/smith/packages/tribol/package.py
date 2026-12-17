@@ -4,9 +4,9 @@
 # SPDX-License-Identifier: (BSD-3-Clause)
 
 from spack.package import *
-from spack_repo.tribol.packages.tribol.package import Tribol as BuiltinTribol
+from spack_repo.tribol.packages.tribol.package import Tribol as TribolRepoTribol
 
-class Tribol(BuiltinTribol):
+class Tribol(TribolRepoTribol):
     """Tribol is an interface physics library."""
 
     # NOTE: We add a number to the end of the real version number to indicate that we have
