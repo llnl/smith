@@ -248,9 +248,9 @@ class ComposableWeakForm : public WeakForm {
   /// A field as a mutable unknown and initial guess for auxiliary solve
   /// A weak form for the constraint that enforces the auxiliary variable connection
   /// to primary variables
-  /// A solver that can solve the constraint
+  /// An exclusively owned solver that can solve the constraint
   /// Properties to inform optimization
-  using AuxiliarySolve = std::tuple<FieldPtr, std::shared_ptr<WeakForm>, std::shared_ptr<EquationSolver>,
+  using AuxiliarySolve = std::tuple<FieldPtr, std::shared_ptr<WeakForm>, std::unique_ptr<EquationSolver>,
                                     composable::auxiliary_equation_properties>;
 
   /// Array of all the auxiliary solves
@@ -282,6 +282,7 @@ class ComposableWeakForm : public WeakForm {
   ///   @ref smith::WeakForm::residual "WeakForm::residual()".
   /// @param auxiliary_solves tuples of {field, weak form, solver, properties}
   ///   for computing auxiliary variables
+  ///   Ownership of each solver is transferred to this weak form.
   ///   Each auxiliary weak form is independent and takes the incoming fields,
   ///   followed by its own trial field for the @p fields argument of
   ///   @ref smith::WeakForm::residual "WeakForm::residual()".

@@ -135,13 +135,13 @@ std::shared_ptr<smith::ComposableWeakForm<1>> makeDiffusionForm(const std::share
                                                   .max_iterations = 3,
                                                   .print_level = 0};
   smith::LinearSolverOptions linear_options{.linear_solver = smith::LinearSolver::SuperLU};
-  auto auxiliary_solver = std::make_shared<smith::EquationSolver>(nonlinear_options, linear_options, mesh->getComm());
+  auto auxiliary_solver = std::make_unique<smith::EquationSolver>(nonlinear_options, linear_options, mesh->getComm());
   smith::composable::auxiliary_equation_properties properties;
   properties.independent_block_diagonal = use_blocks;
   properties.symmetric = true;
   properties.skip_recomputation = use_blocks;
   properties.jacobian_drop_tolerance = 0.0;
-  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{sigma, constraint, auxiliary_solver, properties}}};
+  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{sigma, constraint, std::move(auxiliary_solver), properties}}};
   return std::make_shared<smith::ComposableWeakForm<1>>("eliminated_dg_diffusion", primary, std::move(solves));
 }
 

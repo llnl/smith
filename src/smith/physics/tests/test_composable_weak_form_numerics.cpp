@@ -357,10 +357,10 @@ void checkAuxiliarySolves(bool matrix_free)
   linear_solver->SetAbsTol(1.0e-14);
   linear_solver->SetMaxIter(100);
   linear_solver->SetPrintLevel(-1);
-  auto solver = std::make_shared<smith::EquationSolver>(std::move(nonlinear_solver), std::move(linear_solver));
+  auto solver = std::make_unique<smith::EquationSolver>(std::move(nonlinear_solver), std::move(linear_solver));
   smith::composable::auxiliary_equation_properties properties;
   properties.matrix_free_solve = matrix_free;
-  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, solver, properties}}};
+  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, std::move(solver), properties}}};
   smith::ComposableWeakForm<1> form("auxiliary_solves", primary, std::move(solves));
   const smith::TimeInfo time_info(0.0, 1.0);
   const std::vector<smith::ConstFieldPtr> fields{&u};
@@ -498,12 +498,12 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
   smith::NonlinearSolverOptions nonlinear_options{
       .nonlin_solver = smith::NonlinearSolver::Newton, .absolute_tol = 1.0e-12, .print_level = 0};
   smith::LinearSolverOptions linear_options{.linear_solver = smith::LinearSolver::SuperLU};
-  auto solver = std::make_shared<smith::EquationSolver>(nonlinear_options, linear_options, MPI_COMM_WORLD);
+  auto solver = std::make_unique<smith::EquationSolver>(nonlinear_options, linear_options, MPI_COMM_WORLD);
   smith::composable::auxiliary_equation_properties properties;
   properties.independent_block_diagonal = true;
   properties.symmetric = symmetric;
   properties.skip_recomputation = true;
-  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, solver, properties}}};
+  smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, std::move(solver), properties}}};
   smith::ComposableWeakForm<1> form("sparse_blocks", primary, std::move(solves));
 
   mfem::DenseMatrix dense_block(block_size);
