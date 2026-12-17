@@ -508,6 +508,10 @@ class ComposableWeakForm : public WeakForm {
         linear_solver.SetOperator(*dCp_dp_assembled);
         linear_solver.Mult(rhs, auxiliary_direction);
       }
+      if (auto* iterative_solver = dynamic_cast<mfem::IterativeSolver*>(&linear_solver)) {
+        SLIC_ERROR_IF(!iterative_solver->GetConverged(),
+                      "ComposableWeakForm: auxiliary tangent linear solve did not converge");
+      }
 
       all_directions.push_back(&auxiliary_direction);
     }
@@ -642,6 +646,10 @@ class ComposableWeakForm : public WeakForm {
         linear_solver.SetOperator(*dCp_dp_transpose);
         linear_solver.Mult(rhs, auxiliary_adjoint);
       }
+      if (auto* iterative_solver = dynamic_cast<mfem::IterativeSolver*>(&linear_solver)) {
+        SLIC_ERROR_IF(!iterative_solver->GetConverged(),
+                      "ComposableWeakForm: auxiliary adjoint linear solve did not converge");
+      }
 
       // Add the indirect primary, shape, and quadrature sensitivities.
       // We want vjp to operate on lambda_k only so we pass nullptrs to ignore the adjoint action
@@ -690,6 +698,10 @@ class ComposableWeakForm : public WeakForm {
       // delta q = -(dCp_dp)^-1 dCp_du delta u.
       aux_variation = 0.0;
       linear_solver.Mult(rhs, aux_variation);
+      if (auto* iterative_solver = dynamic_cast<mfem::IterativeSolver*>(&linear_solver)) {
+        SLIC_ERROR_IF(!iterative_solver->GetConverged(),
+                      "ComposableWeakForm: auxiliary Jacobian correction linear solve did not converge");
+      }
       aux_variation *= -1.0;
       dJ_dp.Mult(aux_variation, correction_column);
 
