@@ -257,7 +257,7 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
     contact_interaction_force_adjoint_bcs_.emplace(interaction_id, std::move(force_adjoint_bcs));
   }
 
-#ifdef SMITH_USE_TRIBOL
+#if defined(SMITH_USE_TRIBOL) && defined(SMITH_USE_ENZYME)
   /**
    * @brief Expose nodal penalty pressure as a scalar field on the parent mesh.
    *
