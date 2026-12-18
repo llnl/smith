@@ -80,6 +80,8 @@ if (SMITH_USE_ENZYME)
 endif()
 
 set(physics_parallel_test_sources
+    test_composable_weak_form_physics.cpp
+    test_composable_weak_form_numerics.cpp
     lce_Brighenti_tensile.cpp
     lce_Bertoldi_lattice.cpp
     parameterized_thermal.cpp
@@ -117,3 +119,16 @@ blt_list_append(TO       physics_parallel_test_sources
 smith_add_tests(SOURCES       ${physics_parallel_test_sources}
                 DEPENDS_ON    ${physics_test_depends}
                 NUM_MPI_TASKS 2)
+
+if (SMITH_ENABLE_HIP OR SMITH_ENABLE_CUDA)
+    # FunctionalWeakForm's DG assembly still assumes host access.
+    set(physics_gpu_test_sources
+        test_composable_weak_form_numerics.cpp)
+
+    foreach(filename ${physics_gpu_test_sources})
+        get_filename_component(test_name ${filename} NAME_WE)
+        blt_add_test(NAME            ${test_name}_gpu
+                     COMMAND         ${test_name} --gpu
+                     NUM_MPI_TASKS   2)
+    endforeach()
+endif()
