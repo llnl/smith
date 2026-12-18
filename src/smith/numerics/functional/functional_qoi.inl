@@ -487,8 +487,6 @@ class Functional<double(trials...), exec> {
 
       std::vector<double> K_elem_buffer(max_buffer_size());
 
-      std::map<mfem::Geometry::Type, ExecArray<double, 3, exec>> element_gradients[Domain::num_types];
-
       int lcols = form_.trial_space_[which_argument]->GetVSize();
 
       ////////////////////////////////////////////////////////////////////////////////
@@ -504,8 +502,9 @@ class Functional<double(trials...), exec> {
             const auto& trial_restriction = G_trial.restrictions.at(geom);
 
             // prepare a buffer to hold the element matrices
-            CPUArrayView<double, 3> K_e(K_elem_buffer.data(), trial_restriction.num_elements, 1,
-                                        trial_restriction.nodes_per_elem * trial_restriction.components);
+            axom::ArrayView<double, 3, detail::host_memory_space> K_e(
+                K_elem_buffer.data(), trial_restriction.num_elements, 1,
+                trial_restriction.nodes_per_elem * trial_restriction.components);
             detail::zero_out(K_e);
 
             calculate_element_gradients(K_e);
