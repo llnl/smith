@@ -105,7 +105,7 @@ FiniteElementDual ContactInteraction::forces() const
   FiniteElementDual f(*current_coords_.ParFESpace());
 #ifdef SMITH_USE_ENZYME
   if (isEnergyMortar(getContactOptions())) {
-    f = tribol::getMfemContactForce(getInteractionId());
+    f = tribol::getMfemContactResidual(getInteractionId());
   } else {
 #endif
     auto& f_loc = f.linearForm();

@@ -43,8 +43,10 @@ class ContactInteraction {
    *
    * @param interaction_id Unique identifier for the ContactInteraction (used in Tribol)
    * @param mesh Mesh of the entire domain
-   * @param bdry_attr_surf1 MFEM boundary attributes for the first (mortar) surface
-   * @param bdry_attr_surf2 MFEM boundary attributes for the second (nonmortar) surface
+   * @param bdry_attr_surf1 MFEM boundary attributes for surface 1 (nonmortar for Energy Mortar;
+   *                        mortar for Single Mortar)
+   * @param bdry_attr_surf2 MFEM boundary attributes for surface 2 (mortar for Energy Mortar;
+   *                        nonmortar for Single Mortar)
    * @param current_coords Reference to the grid function holding current mesh coordinates
    * @param shaped_reference_coords Reference to the grid function holding the shape-displaced reference mesh
    * @param contact_opts Defines contact method, enforcement, type, and penalty
