@@ -54,6 +54,16 @@ class BoundaryCondition {
                     const mfem::ParFiniteElementSpace& space, const mfem::Array<int>& true_dofs);
 
   /**
+   * @brief Construct a boundary condition without a coefficient
+   * @param[in] component The zero-indexed vector component if the BC applies to just one component,
+   * should be null for all components
+   * @param[in] true_dofs The vector indices of the relevant DOFs
+   * @param[in] space The finite element space on which this BC is applied.
+   */
+  BoundaryCondition(const std::optional<int> component, const mfem::ParFiniteElementSpace& space,
+                    const mfem::Array<int>& true_dofs);
+
+  /**
    * @brief Determines whether a boundary condition is associated with a tag
    * @tparam Tag The type of the tag to compare against
    * @param[in] tag The tag to compare against
@@ -110,8 +120,18 @@ class BoundaryCondition {
    */
   const mfem::Array<int>& getLocalDofList() const { return local_dofs_; }
 
-  /// @brief Returns stored coefficient.
-  const GeneralCoefficient& coefficient() const { return coef_; }
+  /**
+   * @brief Returns the stored coefficient
+   * @pre This boundary condition must be coefficient-valued
+   */
+  const GeneralCoefficient& coefficient() const
+  {
+    SLIC_ERROR_IF(!coef_, "A prescribed-field boundary condition does not have a coefficient");
+    return *coef_;
+  }
+
+  /// @brief Whether this boundary condition has its own coefficient.
+  bool hasCoefficient() const { return coef_.has_value(); }
 
   /// @brief Returns constrained vector component, if any.
   const std::optional<int>& component() const { return component_; }
@@ -122,6 +142,14 @@ class BoundaryCondition {
    * @param[inout] state The field to project over
    */
   void setDofs(mfem::Vector& state, const double time = 0.0) const;
+
+  /**
+   * @brief Copy prescribed field values onto the constrained DOFs
+   * @param[in] prescribed_field Resolved field supplying prescribed values
+   * @param[inout] state The field to modify
+   * @pre This boundary condition must not have a coefficient
+   */
+  void setDofs(const FiniteElementState& prescribed_field, mfem::Vector& state) const;
 
   /**
    * @brief Modify the system of equations \f$Ax=b\f$ by replacing equations that correspond to
@@ -168,9 +196,10 @@ class BoundaryCondition {
   void setTrueDofList(const mfem::Array<int>& true_dofs);
 
   /**
-   * @brief A coefficient containing either a mfem::Coefficient or an mfem::VectorCoefficient
+   * @brief A coefficient containing either a mfem::Coefficient or an mfem::VectorCoefficient; an empty value uses the
+   * prescribed field registered with the boundary condition manager
    */
-  GeneralCoefficient coef_;
+  std::optional<GeneralCoefficient> coef_;
   /**
    * @brief The vector component affected by this BC (empty implies all components)
    */

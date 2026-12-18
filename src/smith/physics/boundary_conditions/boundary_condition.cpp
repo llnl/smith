@@ -17,7 +17,7 @@ BoundaryCondition::BoundaryCondition(GeneralCoefficient coef, const std::optiona
                                      const mfem::ParFiniteElementSpace& space, const std::set<int>& attrs)
     : coef_(coef), component_(component), attr_markers_(space.GetMesh()->bdr_attributes.Max()), space_(space)
 {
-  if (std::get_if<std::shared_ptr<mfem::VectorCoefficient>>(&coef_)) {
+  if (std::get_if<std::shared_ptr<mfem::VectorCoefficient>>(&*coef_)) {
     SLIC_ERROR_ROOT_IF(component_, "A vector coefficient must be applied to all components");
   }
 
@@ -35,9 +35,16 @@ BoundaryCondition::BoundaryCondition(GeneralCoefficient coef, const std::optiona
                                      const mfem::ParFiniteElementSpace& space, const mfem::Array<int>& true_dofs)
     : coef_(coef), component_(component), attr_markers_(0), space_(space)
 {
-  if (std::get_if<std::shared_ptr<mfem::VectorCoefficient>>(&coef_)) {
+  if (std::get_if<std::shared_ptr<mfem::VectorCoefficient>>(&*coef_)) {
     SLIC_ERROR_IF(component_, "A vector coefficient must be applied to all components");
   }
+  setTrueDofList(true_dofs);
+}
+
+BoundaryCondition::BoundaryCondition(const std::optional<int> component, const mfem::ParFiniteElementSpace& space,
+                                     const mfem::Array<int>& true_dofs)
+    : component_(component), attr_markers_(0), space_(space)
+{
   setTrueDofList(true_dofs);
 }
 
@@ -82,6 +89,7 @@ void BoundaryCondition::setDofListsFromAttributeMarkers()
 
 void BoundaryCondition::setDofs(mfem::Vector& vector, const double time) const
 {
+  SLIC_ERROR_IF(!coef_, "A prescribed field is required to set boundary-condition DOFs without a coefficient");
   SLIC_ERROR_IF(space_.GetTrueVSize() != vector.Size(),
                 "State to project and boundary condition space are not compatible.");
 
@@ -93,14 +101,14 @@ void BoundaryCondition::setDofs(mfem::Vector& vector, const double time) const
                  [&space = space_](int ldof) { return space.VDofToDof(ldof); });
 
   // the only reason to store a VectorCoefficient is to act on all components
-  if (is_vector_valued(coef_)) {
-    auto vec_coef = std::get<std::shared_ptr<mfem::VectorCoefficient>>(coef_);
+  if (is_vector_valued(*coef_)) {
+    auto vec_coef = std::get<std::shared_ptr<mfem::VectorCoefficient>>(*coef_);
     vec_coef->SetTime(time);
     state.project(*vec_coef, dof_list);
   } else {
     // an mfem::Coefficient could be used to describe a scalar-valued function, or
     // a single component of a vector-valued function
-    auto scalar_coef = std::get<std::shared_ptr<mfem::Coefficient>>(coef_);
+    auto scalar_coef = std::get<std::shared_ptr<mfem::Coefficient>>(*coef_);
     scalar_coef->SetTime(time);
     if (component_) {
       state.project(*scalar_coef, dof_list, *component_);
@@ -112,6 +120,17 @@ void BoundaryCondition::setDofs(mfem::Vector& vector, const double time) const
 
   for (int i : true_dofs_) {
     vector(i) = state(i);
+  }
+}
+
+void BoundaryCondition::setDofs(const FiniteElementState& prescribed_field, mfem::Vector& vector) const
+{
+  SLIC_ERROR_IF(coef_.has_value(), "A coefficient-valued boundary condition does not use a prescribed field");
+  SLIC_ERROR_IF(space_.GetTrueVSize() != vector.Size(),
+                "State to set and boundary condition space are not compatible.");
+
+  for (int i : true_dofs_) {
+    vector(i) = prescribed_field(i);
   }
 }
 

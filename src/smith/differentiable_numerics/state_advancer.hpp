@@ -26,8 +26,8 @@ class StateAdvancer {
   virtual ~StateAdvancer() {}
 
   /// @brief interface method to advance the states from a given cycle and time, to the next cycle (cycle+1) and time
-  /// (time+dt). shape_disp and params are assumed to be fixed in this advance.  Time and time increment (dt) are
-  /// gretl::State in order to record the duals on the reverse pass
+  /// (time+dt). shape_disp and params are not advanced or mutated, but remain differentiable graph inputs. Time and
+  /// time increment (dt) are gretl::State in order to record the duals on the reverse pass
   virtual std::pair<std::vector<FieldState>, std::vector<ReactionState>> advanceState(
       const TimeInfo& time_info, const FieldState& shape_disp, const std::vector<FieldState>& states,
       const std::vector<FieldState>& params) const = 0;

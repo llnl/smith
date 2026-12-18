@@ -44,6 +44,15 @@ enum class ElementType
 };
 
 /**
+ * @brief Check if two finite element spaces are the same
+ *
+ * @param left
+ * @param right
+ * @return Bool which is true if the spaces are the same, otherwise false
+ */
+bool sameFiniteElementSpace(const mfem::FiniteElementSpace& left, const mfem::FiniteElementSpace& right);
+
+/**
  * @brief Class for encapsulating the data associated with a vector derived
  * from a MFEM finite element space. Specifically, it contains the information
  * needed for both primal finite element state fields and dual finite element vectors.

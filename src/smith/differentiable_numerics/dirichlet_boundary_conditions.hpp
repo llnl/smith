@@ -14,6 +14,7 @@
 
 #include <optional>
 
+#include "smith/differentiable_numerics/field_state.hpp"
 #include "smith/physics/boundary_conditions/boundary_condition_manager.hpp"
 
 namespace smith {
@@ -105,6 +106,57 @@ class DirichletBoundaryConditions {
     bcs_.addEssential(local_dofs, component_disp_bdr_coef_, space_, 0);
   }
 
+  /**
+   * @brief Register the finite element field supplying prescribed boundary values
+   *
+   * The field must have the same finite element space as the constrained field and must be a parameter input to the
+   * differentiable solve. During the reverse pass, sensitivity at field-prescribed boundary DOFs is accumulated into
+   * this parameter field in addition to any sensitivity from its use in the weak form.
+   *
+   * @param[in] prescribed_field Full-volume field containing the prescribed values
+   */
+  void registerPrescribedField(const FieldState& prescribed_field)
+  {
+    bcs_.registerPrescribedField(*prescribed_field.get(), space_);
+  }
+
+  /// @brief Apply values from the registered prescribed field to scalar DOFs over a domain.
+  /// @param domain All dofs in this domain have boundary conditions applied to it.
+  void setScalarBCsFromPrescribedField(const Domain& domain)
+  {
+    auto dof_list = domain.dof_list(&space_);
+    space_.DofsToVDofs(static_cast<int>(0), dof_list);
+    bcs_.addEssential(dof_list, space_, 0);
+  }
+
+  /// @brief Apply values from the registered prescribed field to selected vector components over a domain.
+  /// @param domain All dofs in this domain have boundary conditions applied to it.
+  /// @param components Vector components to constrain.
+  void setVectorBCsFromPrescribedField(const Domain& domain, std::vector<int> components)
+  {
+    const int field_dim = space_.GetVDim();
+    for (auto component : components) {
+      SLIC_ERROR_IF(component >= field_dim || component < 0,
+                    std::format("Trying to set boundary conditions on a field with dim {}, using component {}",
+                                field_dim, component));
+      auto dof_list = domain.dof_list(&space_);
+      // scalar ldofs -> vector ldofs
+      space_.DofsToVDofs(static_cast<int>(component), dof_list);
+      bcs_.addEssential(dof_list, space_, static_cast<int>(component));
+    }
+  }
+
+  /// @overload
+  void setVectorBCsFromPrescribedField(const Domain& domain)
+  {
+    const int field_dim = space_.GetVDim();
+    std::vector<int> components(static_cast<size_t>(field_dim));
+    for (int component = 0; component < field_dim; ++component) {
+      components[static_cast<size_t>(component)] = component;
+    }
+    setVectorBCsFromPrescribedField(domain, components);
+  }
+
   /// @brief Constrain the dofs of a scalar field over a domain
   template <int spatial_dim>
   void setFixedScalarBCs(const Domain& domain)
@@ -167,7 +219,7 @@ class DirichletBoundaryConditions {
   ///
   /// For a value-level essential boundary condition @c u_b(t), this manager constrains a dependent
   /// second-derivative field to @c u_b''(t), computed by one-sided three-point forward FD with step
-  /// @c h = 1e-4 * max(1,|t|).
+  /// @c h = 1e-4 * max(1,|t|). Prescribed finite element fields are treated as time-independent.
   ///
   /// Rebuilt on each call from current value-level essentials, so late additions are reflected.
   const smith::BoundaryConditionManager& getSecondDerivativeManager() const;
