@@ -32,7 +32,7 @@
 #include "smith/numerics/functional/finite_element.hpp"
 #include "smith/numerics/functional/tensor.hpp"
 #include "smith/numerics/functional/tuple.hpp"
-#include "smith/physics/composable-weak-form.hpp"
+#include "smith/physics/composable_weak_form.hpp"
 #include "smith/physics/functional_weak_form.hpp"
 #include "smith/physics/mesh.hpp"
 #include "smith/physics/state/finite_element_state.hpp"

@@ -25,7 +25,7 @@
 #include "smith/infrastructure/application_manager.hpp"
 #include "smith/numerics/equation_solver.hpp"
 #include "smith/numerics/functional/finite_element.hpp"
-#include "smith/physics/composable-weak-form.hpp"
+#include "smith/physics/composable_weak_form.hpp"
 #include "smith/physics/state/finite_element_state.hpp"
 
 namespace {
