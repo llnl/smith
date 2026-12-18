@@ -261,7 +261,7 @@ class SolidMechanicsContact<order, dim, Parameters<parameter_space...>,
   /**
    * @brief Expose nodal penalty pressure as a scalar field on the parent mesh.
    *
-   * Call after registering a nodal Energy Mortar interaction and before constructing a LiDO SmithStatic operator.
+   * Call after registering a nodal Energy Mortar interaction and before calling completeSetup().
    * Values away from the contact boundary are zero. This field is computed, not a contact unknown.
    *
    * @param interaction_id Identifier of the registered nodal penalty interaction.
