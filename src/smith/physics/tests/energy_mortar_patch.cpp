@@ -40,6 +40,9 @@ TEST_P(EnergyMortarPatch, patch)
 {
   constexpr int p = 1;
   constexpr int dim = 2;
+  constexpr int lower_contact_boundary_attr = 5;
+  constexpr int upper_contact_boundary_attr = 6;
+  constexpr int x0_boundary_attr = 7;
   constexpr int lower_bottom_boundary_attr = 8;
   constexpr int upper_top_boundary_attr = 9;
 
@@ -49,19 +52,25 @@ TEST_P(EnergyMortarPatch, patch)
   axom::sidre::DataStore datastore;
   StateManager::initialize(datastore, name + "_data");
 
-  auto mesh =
-      std::make_shared<smith::Mesh>(shared::MeshBuilder::Unify({shared::MeshBuilder::SquareMesh(20, 20)
-                                                                    .translate({0.0, 1.0})
-                                                                    .updateBdrAttrib(4, 7)
-                                                                    .updateBdrAttrib(3, upper_top_boundary_attr)
-                                                                    .updateBdrAttrib(1, 6),
-                                                                shared::MeshBuilder::SquareMesh(20, 20)
-                                                                    .updateBdrAttrib(4, 7)
-                                                                    .updateBdrAttrib(1, lower_bottom_boundary_attr)
-                                                                    .updateBdrAttrib(3, 5)}),
-                                    "patch_mesh_2D", 0, 0);
+  // Stack two unit squares so they meet at y = 1 with distinct contact faces. MFEM's default attributes are
+  // 1 for the bottom, 3 for the top, and 4 for the left. Give both left edges the same tag for the x constraint.
+  // clang-format off
+  auto mesh = std::make_shared<smith::Mesh>(
+      shared::MeshBuilder::Unify({
+          shared::MeshBuilder::SquareMesh(20, 20)  // Upper block.
+              .translate({0.0, 1.0})
+              .updateBdrAttrib(4, x0_boundary_attr)
+              .updateBdrAttrib(3, upper_top_boundary_attr)
+              .updateBdrAttrib(1, upper_contact_boundary_attr),
+          shared::MeshBuilder::SquareMesh(20, 20)  // Lower block.
+              .updateBdrAttrib(4, x0_boundary_attr)
+              .updateBdrAttrib(1, lower_bottom_boundary_attr)
+              .updateBdrAttrib(3, lower_contact_boundary_attr),
+      }),
+      "patch_mesh_2D", 0, 0);
+  // clang-format on
 
-  mesh->addDomainOfBoundaryElements("x0_faces", smith::by_attr<dim>(7));
+  mesh->addDomainOfBoundaryElements("x0_faces", smith::by_attr<dim>(x0_boundary_attr));
   mesh->addDomainOfBoundaryElements("y0_faces", smith::by_attr<dim>(lower_bottom_boundary_attr));
   mesh->addDomainOfBoundaryElements("ymax_face", smith::by_attr<dim>(upper_top_boundary_attr));
 
@@ -98,7 +107,7 @@ TEST_P(EnergyMortarPatch, patch)
   solid_solver.setFixedBCs(mesh->domain("x0_faces"), Component::X);
   solid_solver.setFixedBCs(mesh->domain("y0_faces"), Component::Y);
   solid_solver.setDisplacementBCs(applied_disp_function, mesh->domain("ymax_face"), Component::Y);
-  solid_solver.addContactInteraction(0, {6}, {5}, contact_options);
+  solid_solver.addContactInteraction(0, {upper_contact_boundary_attr}, {lower_contact_boundary_attr}, contact_options);
   tribol::setEnforcementLocation(0, GetParam().gap_option);
   if (GetParam().gap_option == tribol::EnforcementLocation::Nodal) {
     solid_solver.enableContactPressureOutput(0);
