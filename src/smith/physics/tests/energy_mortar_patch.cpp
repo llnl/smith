@@ -49,18 +49,17 @@ TEST_P(EnergyMortarPatch, patch)
   axom::sidre::DataStore datastore;
   StateManager::initialize(datastore, name + "_data");
 
-  auto mesh = std::make_shared<smith::Mesh>(
-      shared::MeshBuilder::Unify(
-          {shared::MeshBuilder::SquareMesh(20, 20)
-               .translate({0.0, 1.0})
-               .updateBdrAttrib(4, 7)
-               .updateBdrAttrib(3, upper_top_boundary_attr)
-               .updateBdrAttrib(1, 6),
-           shared::MeshBuilder::SquareMesh(20, 20)
-               .updateBdrAttrib(4, 7)
-               .updateBdrAttrib(1, lower_bottom_boundary_attr)
-               .updateBdrAttrib(3, 5)}),
-      "patch_mesh_2D", 0, 0);
+  auto mesh =
+      std::make_shared<smith::Mesh>(shared::MeshBuilder::Unify({shared::MeshBuilder::SquareMesh(20, 20)
+                                                                    .translate({0.0, 1.0})
+                                                                    .updateBdrAttrib(4, 7)
+                                                                    .updateBdrAttrib(3, upper_top_boundary_attr)
+                                                                    .updateBdrAttrib(1, 6),
+                                                                shared::MeshBuilder::SquareMesh(20, 20)
+                                                                    .updateBdrAttrib(4, 7)
+                                                                    .updateBdrAttrib(1, lower_bottom_boundary_attr)
+                                                                    .updateBdrAttrib(3, 5)}),
+                                    "patch_mesh_2D", 0, 0);
 
   mesh->addDomainOfBoundaryElements("x0_faces", smith::by_attr<dim>(7));
   mesh->addDomainOfBoundaryElements("y0_faces", smith::by_attr<dim>(lower_bottom_boundary_attr));
