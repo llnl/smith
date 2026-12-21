@@ -34,7 +34,7 @@ namespace composable {
 
 /// @brief properties of the eliminated auxiliary variables in a ComposableWeakForm
 /// that change algorithm selection
-struct auxiliary_equation_properties {
+struct AuxliliaryEquationProperties {
   /// The jacobian of the auxiliary constraint with respect to the auxiliary variable
   /// has a structure of independent diagonal blocks, that can be separately inverted
   bool independent_block_diagonal = false;
@@ -51,7 +51,7 @@ struct auxiliary_equation_properties {
   bool symmetric = false;
 
   /// Absolute entry threshold for the general Jacobian correction.
-  double jacobian_drop_tolerance = 1.0e-10;
+  double jacobian_drop_tolerance = 0.0;
 };
 
 /// @brief Factoriations of independent dense blocks of a matrix
@@ -251,7 +251,7 @@ class ComposableWeakForm : public WeakForm {
   /// An exclusively owned solver that can solve the constraint
   /// Properties to inform optimization
   using AuxiliarySolve = std::tuple<FieldPtr, std::shared_ptr<WeakForm>, std::unique_ptr<EquationSolver>,
-                                    composable::auxiliary_equation_properties>;
+                                    composable::AuxliliaryEquationProperties>;
 
   /// Array of all the auxiliary solves
   using AuxiliarySolves = std::array<AuxiliarySolve, NumAuxiliaryFields>;
@@ -296,7 +296,7 @@ class ComposableWeakForm : public WeakForm {
   /// @brief Clear cached auxiliary solve data so it is rebuilt on the next use.
   /// @note Call on all MPI ranks after changes that invalidate cached Jacobians
   /// or auxiliary DOF layouts. Auxiliary nonlinear solves still run normally.
-  void reset_auxiliary_precomputed_solve() const
+  void resetAuxiliaryPrecomputedSolve() const
   {
     for (auto& precomputed_data : aux_precomputed_data_) {
       precomputed_data = std::monostate{};
@@ -560,9 +560,9 @@ class ComposableWeakForm : public WeakForm {
   /// @throws std::invalid_argument If the primary sensitivity count is incorrect, v_field is null,
   ///   or the shape sensitivity output is null.
   void vjp(const TimeInfo& time_info, ConstFieldPtr shape_disp, const std::vector<ConstFieldPtr>& fields,
-           const std::vector<ConstQuadratureFieldPtr>& quad_fields, ConstFieldPtr v_field,
+           [[maybe_unused]] const std::vector<ConstQuadratureFieldPtr>& quad_fields, ConstFieldPtr v_field,
            DualFieldPtr vjp_shape_disp_sensitivity, const std::vector<DualFieldPtr>& vjp_sensitivities,
-           const std::vector<QuadratureFieldPtr>& vjp_quad_field_sensitivities) const override
+           [[maybe_unused]] const std::vector<QuadratureFieldPtr>& vjp_quad_field_sensitivities) const override
   {
     if (vjp_sensitivities.size() != fields.size()) {
       throw std::invalid_argument("ComposableWeakForm: sensitivity count must match input field count");
@@ -617,6 +617,16 @@ class ComposableWeakForm : public WeakForm {
         auto linearization_inputs = fields;
         linearization_inputs.push_back(&linearization_data);
 
+        // storage for quadrature fields for vjp matrix free solve 
+        // note: if the later contract decides we can pass an empty vector to discard the argument, then this 
+        // can be removed
+        std::vector<QuadratureField> quad_actions(quad_fields.size(), QuadratureField{});
+        std::vector<QuadratureFieldPtr> quad_sensitivities;
+        quad_sensitivities.reserve(quad_actions.size());
+        for(auto& quad_action : quad_actions) {
+          quad_sensitivities.push_back(&quad_action);
+        }
+
         smith::mfem_ext::StdFunctionOperator vjp_wrap(aux_field->Size(), [&](const mfem::Vector& v, mfem::Vector& y) {
           // copy in the direction (no conversion from const mfem::Vector to ConstFieldPtr)
           direction = v;
@@ -626,10 +636,14 @@ class ComposableWeakForm : public WeakForm {
           sensitivities.back() = &action;
 
           // vjp accumulates: clear the action and keep shape sensitivities separate from caller outputs.
+          // shape and quadrature field actions are discarded
           action = 0.0;
           shape_action = 0.0;
+          for(auto& quad_action : quad_actions) {
+            quad_action = 0.0;
+          }
           aux_form->vjp(time_info, shape_disp, linearization_inputs, quad_fields, &direction, &shape_action,
-                        sensitivities, {});
+                        sensitivities, quad_sensitivities);
 
           y = action;
         });
@@ -742,7 +756,13 @@ class ComposableWeakForm : public WeakForm {
   {
     offsets.SetSize(space.GetNE() + 1);
     offsets[0] = 0;
-    int valid = space.GetVSize() == space.GetTrueVSize();
+
+    // for element block, a valid space is conforming, vdim-fastest (or scalar), L2, and VSize == TrueVSize
+    int valid = not space.GetParMesh()->Nonconforming()
+      and (space.GetOrdering() == mfem::Ordering::byVDIM or space.GetVDim() == 1)
+      and dynamic_cast<const mfem::L2_FECollection*>(space.FEColl()) != nullptr
+      and space.GetVSize() == space.GetTrueVSize();
+
     mfem::Array<int> dofs;
     for (int e = 0; e < space.GetNE() && valid; ++e) {
       space.GetElementVDofs(e, dofs);
@@ -1009,6 +1029,8 @@ class ComposableWeakForm : public WeakForm {
         mfem::Vector solution(*auxiliary_field);
         solver->setOperator(op);
         solver->solve(solution);
+        bool converged = solver->nonlinearSolver().GetConverged();
+        SLIC_ERROR_IF(not converged, "ComposableWeakForm: nonlinear solve for auxiliary field did not converge.");
         *auxiliary_field = solution;
       } else {
         // Solve with an assembled Jacobian

@@ -136,7 +136,7 @@ std::shared_ptr<smith::ComposableWeakForm<1>> makeDiffusionForm(const std::share
                                                   .print_level = 0};
   smith::LinearSolverOptions linear_options{.linear_solver = smith::LinearSolver::SuperLU};
   auto auxiliary_solver = std::make_unique<smith::EquationSolver>(nonlinear_options, linear_options, mesh->getComm());
-  smith::composable::auxiliary_equation_properties properties;
+  smith::composable::AuxliliaryEquationProperties properties;
   properties.independent_block_diagonal = use_blocks;
   properties.symmetric = true;
   properties.skip_recomputation = use_blocks;
