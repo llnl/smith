@@ -617,13 +617,13 @@ class ComposableWeakForm : public WeakForm {
         auto linearization_inputs = fields;
         linearization_inputs.push_back(&linearization_data);
 
-        // storage for quadrature fields for vjp matrix free solve 
-        // note: if the later contract decides we can pass an empty vector to discard the argument, then this 
+        // storage for quadrature fields for vjp matrix free solve
+        // note: if the later contract decides we can pass an empty vector to discard the argument, then this
         // can be removed
         std::vector<QuadratureField> quad_actions(quad_fields.size(), QuadratureField{});
         std::vector<QuadratureFieldPtr> quad_sensitivities;
         quad_sensitivities.reserve(quad_actions.size());
-        for(auto& quad_action : quad_actions) {
+        for (auto& quad_action : quad_actions) {
           quad_sensitivities.push_back(&quad_action);
         }
 
@@ -639,7 +639,7 @@ class ComposableWeakForm : public WeakForm {
           // shape and quadrature field actions are discarded
           action = 0.0;
           shape_action = 0.0;
-          for(auto& quad_action : quad_actions) {
+          for (auto& quad_action : quad_actions) {
             quad_action = 0.0;
           }
           aux_form->vjp(time_info, shape_disp, linearization_inputs, quad_fields, &direction, &shape_action,
@@ -758,10 +758,10 @@ class ComposableWeakForm : public WeakForm {
     offsets[0] = 0;
 
     // for element block, a valid space is conforming, vdim-fastest (or scalar), L2, and VSize == TrueVSize
-    int valid = not space.GetParMesh()->Nonconforming()
-      and (space.GetOrdering() == mfem::Ordering::byVDIM or space.GetVDim() == 1)
-      and dynamic_cast<const mfem::L2_FECollection*>(space.FEColl()) != nullptr
-      and space.GetVSize() == space.GetTrueVSize();
+    int valid = not space.GetParMesh()->Nonconforming() and
+                (space.GetOrdering() == mfem::Ordering::byVDIM or space.GetVDim() == 1) and
+                dynamic_cast<const mfem::L2_FECollection*>(space.FEColl()) != nullptr and
+                space.GetVSize() == space.GetTrueVSize();
 
     mfem::Array<int> dofs;
     for (int e = 0; e < space.GetNE() && valid; ++e) {
