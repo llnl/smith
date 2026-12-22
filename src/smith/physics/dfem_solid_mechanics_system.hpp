@@ -108,9 +108,6 @@ SMITH_HOST_DEVICE decltype(auto) applyDfemTimeRuleAndCoupling(const Rule& rule, 
  * or QuasiStaticSecondOrderTimeIntegrationRule for quasi-static problems.
  * Material and load callbacks use the MFEM-native quadrature types of DifferentiableOperatorWeakForm.
  *
- * @note Traction and pressure need boundary integration support in DifferentiableOperatorWeakForm.
- *       Stress projection solves need assembled L2 Jacobians. These backend features are not yet supported.
- *
  * @tparam dim Spatial dimension.
  * @tparam order Polynomial order for displacement field.
  * @tparam DisplacementTimeRule Time integration rule type (must have num_states == 4).

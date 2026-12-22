@@ -61,6 +61,7 @@ endif()
 if (SMITH_USE_ENZYME)
     list(APPEND physics_serial_test_sources
                 test_differentiable_operator_weak_form.cpp
+                test_dfem_boundary_integral.cpp
                 test_dfem_solid_mechanics_system.cpp)
 endif()
 

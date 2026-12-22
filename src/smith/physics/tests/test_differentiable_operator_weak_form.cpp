@@ -299,19 +299,16 @@ TEST_F(DifferentiableOperatorWeakFormFixture, SupportsDerivativesOfL2Inputs)
   const std::vector<smith::ConstFieldPtr> fields{&parameters[0]};
   const mfem::Vector residual = scalar_weak_form.residual(time_info, shape.get(), fields);
 
-  // Assembling sparse matrix Jacobians with L2 fields is currently not supported in dFEM
-  // for some reason. I don't want to throw an error in Smith, or we may not notice when
-  // it is fixed.
-  // {
-  //   axom::slic::ScopedAbortToThrow abort_to_throw;
-  //   EXPECT_THROW(scalar_weak_form.jacobian(time_info, shape.get(), fields, {1.0}),
-  //                axom::slic::SlicAbortException);
-  // }
-  // The JVP and VJPs with L2 fields work fine, however.
-
   smith::FiniteElementDual jvp_result(parameters[0].space(), "l2_jvp");
   const std::vector<smith::ConstFieldPtr> tangents{&parameter_tangents[0]};
   scalar_weak_form.jvp(time_info, shape.get(), fields, {}, nullptr, tangents, {}, &jvp_result);
+
+  auto jacobian = scalar_weak_form.jacobian(time_info, shape.get(), fields, {1.0});
+  ASSERT_NE(jacobian, nullptr);
+  mfem::Vector assembled_jvp(jvp_result.Size());
+  jacobian->Mult(parameter_tangents[0], assembled_jvp);
+  assembled_jvp -= jvp_result;
+  EXPECT_NEAR(assembled_jvp.Norml2(), 0.0, 1.0e-11);
 
   constexpr double epsilon = 1.0e-6;
   smith::FiniteElementState plus(parameters[0]);
@@ -329,6 +326,10 @@ TEST_F(DifferentiableOperatorWeakFormFixture, SupportsDerivativesOfL2Inputs)
   pseudoRand(seed);
   sensitivity = 0.0;
   scalar_weak_form.vjp(time_info, shape.get(), fields, {}, &seed, nullptr, {&sensitivity}, {});
+  mfem::Vector assembled_vjp(sensitivity.Size());
+  jacobian->MultTranspose(seed, assembled_vjp);
+  assembled_vjp -= sensitivity;
+  EXPECT_NEAR(assembled_vjp.Norml2(), 0.0, 1.0e-11);
   const double lhs = mfem::InnerProduct(mesh->getComm(), seed, jvp_result);
   const double rhs = mfem::InnerProduct(mesh->getComm(), parameter_tangents[0], sensitivity);
   EXPECT_NEAR(lhs, rhs, 1.0e-10 * std::max({1.0, std::abs(lhs), std::abs(rhs)}));

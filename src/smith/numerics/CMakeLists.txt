@@ -7,6 +7,7 @@
 add_subdirectory(functional)
 set(numerics_headers
     equation_solver.hpp
+    mfem_tensor.hpp
     nonlinear_convergence.hpp
     odes.hpp
     pchip.hpp

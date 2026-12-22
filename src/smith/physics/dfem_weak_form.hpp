@@ -16,69 +16,10 @@
 
 #ifdef SMITH_USE_ENZYME
 
+#include "smith/numerics/mfem_tensor.hpp"
 #include "smith/physics/weak_form.hpp"
 #include "smith/physics/mesh.hpp"
 #include "smith/physics/state/finite_element_state.hpp"
-
-// NOTE (EBC): these should be upstreamed to MFEM, so let's put them in the mfem::future namespace
-namespace mfem {
-namespace future {
-
-// Inner product of 1D tensors
-template <typename S, typename T, int m>
-MFEM_HOST_DEVICE auto inner(const tensor<S, m>& A, const tensor<T, m>& B) -> decltype(S{} * T{})
-{
-  decltype(S{} * T{}) sum{};
-  for (int i = 0; i < m; i++) {
-    sum += A[i] * B[i];
-  }
-  return sum;
-}
-
-/**
- * @brief computes det(A + I) - 1, where precision is not lost when the entries A_{ij} << 1
- *
- * detApIm1(A) = det(A + I) - 1
- * When the entries of A are small compared to unity, computing
- * det(A + I) - 1 directly will suffer from catastrophic cancellation.
- *
- * @param A Input matrix
- * @return det(A + I) - 1, where I is the identity matrix
- */
-template <typename T>
-MFEM_HOST_DEVICE constexpr auto detApIm1(const mfem::future::tensor<T, 2, 2>& A)
-{
-  // From the Cayley-Hamilton theorem, we get that for any N by N matrix A,
-  // det(A - I) - 1 = I1(A) + I2(A) + ... + IN(A),
-  // where the In are the principal invariants of A.
-  // We inline the definitions of the principal invariants to increase computational speed.
-
-  // equivalent to tr(A) + det(A)
-  return A(0, 0) - A(0, 1) * A(1, 0) + A(1, 1) + A(0, 0) * A(1, 1);
-}
-
-/// @overload
-template <typename T>
-MFEM_HOST_DEVICE constexpr auto detApIm1(const mfem::future::tensor<T, 3, 3>& A)
-{
-  // For notes on the implementation, see the 2x2 version.
-
-  // clang-format off
-  // equivalent to tr(A) + I2(A) + det(A)
-  return A(0, 0) + A(1, 1) + A(2, 2) 
-       - A(0, 1) * A(1, 0) * (1 + A(2, 2))
-       + A(0, 0) * A(1, 1) * (1 + A(2, 2))
-       - A(0, 2) * A(2, 0) * (1 + A(1, 1))
-       - A(1, 2) * A(2, 1) * (1 + A(0, 0))
-       + A(0, 0) * A(2, 2)
-       + A(1, 1) * A(2, 2)
-       + A(0, 1) * A(1, 2) * A(2, 0)
-       + A(0, 2) * A(1, 0) * A(2, 1);
-  // clang-format on
-}
-
-}  // namespace future
-}  // namespace mfem
 
 namespace smith {
 
@@ -193,12 +134,12 @@ class DfemWeakForm : public WeakForm {
                         const std::vector<ConstFieldPtr>& fields,
                         const std::vector<ConstQuadratureFieldPtr>& /*quad_fields*/ = {}) const override
   {
-    dt_ = time_info.dt();
-    cycle_ = time_info.cycle();
-
-    weak_form_.SetParameters(getLVectors(fields));
-    weak_form_.Mult(residual_vector_, residual_vector_);
-    return residual_vector_;
+//     dt_ = time_info.dt();
+//     cycle_ = time_info.cycle();
+// 
+//     weak_form_.SetParameters(getLVectors(fields));
+//     weak_form_.Mult(residual_vector_, residual_vector_);
+//     return residual_vector_;
   }
 
   /// @overload
