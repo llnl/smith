@@ -9,7 +9,10 @@
  * @brief Dynamic solid-mechanics example using composable differentiable numerics systems.
  */
 
+#include "smith/smith_config.hpp"
+
 #include <format>
+#include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <vector>
@@ -23,6 +26,10 @@
 #include "smith/differentiable_numerics/nonlinear_block_solver.hpp"
 #include "smith/differentiable_numerics/system_solver.hpp"
 #include "smith/differentiable_numerics/solid_mechanics_system.hpp"
+#ifdef SMITH_USE_ENZYME
+#include "smith/physics/dfem_solid_mechanics_system.hpp"
+#include "smith/numerics/mfem_tensor.hpp"
+#endif
 #include "smith/differentiable_numerics/differentiable_physics.hpp"
 #include "smith/differentiable_numerics/evaluate_objective.hpp"
 #include "smith/differentiable_numerics/differentiable_test_utils.hpp"
@@ -32,19 +39,23 @@
 
 namespace {
 
+template <int dim>
 struct YoungsModulusNeoHookeanWithTimeInfo {
   using State = smith::solid_mechanics::NeoHookean::State;
 
   double density;
   double nu;
 
-  template <typename T, int dim, typename GradVType, typename YoungsType>
-  auto operator()(const smith::TimeInfo&, [[maybe_unused]] State& state, const smith::tensor<T, dim, dim>& grad_u,
-                  const GradVType&, const YoungsType& youngs_modulus) const
+  // The gradients are dim-by-dim tensor types; a tensor concept could constrain them later.
+  SMITH_HOST_DEVICE auto operator()(const smith::TimeInfo&, [[maybe_unused]] State& state, const auto& grad_u,
+                                    const auto&, const auto& youngs_modulus) const
   {
     using std::log1p;
-    constexpr auto I = smith::Identity<dim>();
-    auto E = smith::get<0>(youngs_modulus);
+    auto I = 0.0 * grad_u;
+    for (int i = 0; i < dim; ++i) {
+      I[i][i] = 1.0;
+    }
+    auto E = get<0>(youngs_modulus);
     auto G = E / (2.0 * (1.0 + nu));
     auto K = E / (3.0 * (1.0 - 2.0 * nu));
     auto lambda = K - (2.0 / dim) * G;
@@ -62,6 +73,23 @@ int main(int argc, char* argv[])
 {
   // _init_start
   smith::ApplicationManager application_manager(argc, argv);
+  bool use_dfem = false;
+  mfem::OptionsParser args(argc, argv);
+  args.AddOption(&use_dfem, "-dfem", "--dfem", "-no-dfem", "--no-dfem", "Use the DFEM solid mechanics implementation.");
+  args.Parse();
+  if (!args.Good()) {
+    args.PrintUsage(std::cerr);
+    return 1;
+  }
+#ifndef SMITH_USE_ENZYME
+  if (use_dfem) {
+    std::cerr << "--dfem requires a build with SMITH_USE_ENZYME enabled.\n";
+    return 1;
+  }
+#endif
+
+  SLIC_INFO_ROOT(use_dfem ? "Solid mechanics backend: DFEM" : "Solid mechanics backend: Functional");
+
   axom::sidre::DataStore datastore;
   smith::StateManager::initialize(datastore, "composable_solid_mechanics");
   // _init_end
@@ -94,37 +122,50 @@ int main(int argc, char* argv[])
   // _solver_end
 
   // _build_start
-  // Build a dynamic solid system with Young's modulus as a differentiable field parameter.
-  auto solid_system = smith::buildSolidMechanicsSystem<dim, order>(
-      nonlinear_options, linear_options, output_options, mesh, smith::FieldType<smith::L2<0>>("youngs_modulus"));
-
   constexpr double E = 100.0;
   constexpr double nu = 0.25;
-  solid_system->setMaterial(YoungsModulusNeoHookeanWithTimeInfo{.density = 1.0, .nu = nu}, mesh->entireBodyName());
+  auto configure = [&](auto solid_system) {
+    solid_system->setMaterial(YoungsModulusNeoHookeanWithTimeInfo<dim>{.density = 1.0, .nu = nu},
+                              mesh->entireBodyName());
+    // _bc_start
+    // Clamp selected components on the left and load the beam through body force and traction terms.
+    solid_system->setDisplacementBC(mesh->domain("left"), std::vector<int>{0, 2});
+    solid_system->addBodyForce(mesh->entireBodyName(), [](double, auto X, auto, auto, auto, auto... /*args*/) {
+      auto body_force = 0.0 * X;
+      body_force[1] = -0.02;
+      return body_force;
+    });
+    solid_system->addTraction("right", [](double, auto X, auto, auto, auto, auto, auto... /*args*/) {
+      auto traction = 0.0 * X;
+      traction[0] = -0.01;
+      return traction;
+    });
+    // _bc_end
+
+    if (solid_system->cycle_zero_systems.empty()) {
+      throw std::runtime_error("Expected cycle-zero solve for implicit dynamics.");
+    }
+
+    return smith::makeDifferentiablePhysics(solid_system, "composable_solid_mechanics");
+  };
+
+  // Build a dynamic solid system with Young's modulus as a differentiable field parameter.
+  auto physics = [&]() {
+#ifdef SMITH_USE_ENZYME
+    if (use_dfem) {
+      return configure(smith::buildDfemSolidMechanicsSystem<dim, order>(
+          nonlinear_options, linear_options,
+          smith::DfemSolidMechanicsOptions{.enable_stress_output = output_options.enable_stress_output,
+                                           .output_cauchy_stress = output_options.output_cauchy_stress},
+          mesh, smith::FieldType<smith::L2<0>>("youngs_modulus")));
+    }
+#endif
+    return configure(smith::buildSolidMechanicsSystem<dim, order>(
+        nonlinear_options, linear_options, output_options, mesh, smith::FieldType<smith::L2<0>>("youngs_modulus")));
+  }();
   // _build_end
 
-  // _bc_start
-  // Clamp selected components on the left and load the beam through body force and traction terms.
-  solid_system->setDisplacementBC(mesh->domain("left"), std::vector<int>{0, 2});
-  solid_system->addBodyForce(mesh->entireBodyName(), [](double, auto X, auto, auto, auto, auto... /*args*/) {
-    auto body_force = 0.0 * X;
-    body_force[1] = -0.02;
-    return body_force;
-  });
-  solid_system->addTraction("right", [](double, auto X, auto, auto, auto, auto, auto... /*args*/) {
-    auto traction = 0.0 * X;
-    traction[0] = -0.01;
-    return traction;
-  });
-  // _bc_end
-
   // _ic_start
-  auto physics = smith::makeDifferentiablePhysics(solid_system, "composable_solid_mechanics");
-
-  if (solid_system->cycle_zero_systems.empty()) {
-    throw std::runtime_error("Expected cycle-zero solve for implicit dynamics.");
-  }
-
   physics->getFieldParam("param_youngs_modulus").get()->setFromFieldFunction([=](smith::tensor<double, dim>) {
     return E;
   });
