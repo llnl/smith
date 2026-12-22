@@ -4,6 +4,7 @@ spack:
     - ../versions.yaml
 
 
+  # _macos_toolchain_start
   toolchains:
     clang_19:
     - spec: '%c=llvm@19'
@@ -14,6 +15,7 @@ spack:
       when: '%fortran'
     - spec: '%openmpi@5.0.10.clang_19'
       when: '%mpi'
+  # _macos_toolchain_end
 
 
   packages:
@@ -25,6 +27,7 @@ spack:
         mpi: [openmpi]
         zlib-api: [zlib]
 
+    # _macos_compilers_start
     #Compiler packages
     gcc:
       externals:
@@ -43,7 +46,6 @@ spack:
           compilers:
             c: /opt/homebrew/opt/llvm@19/bin/clang
             cxx: /opt/homebrew/opt/llvm@19/bin/clang++
-          # _macos_openmp_start
           # Homebrew installs the OpenMP runtime separately from LLVM.
           # CMake's verbose compiler probes bypass Spack's normal flag injection,
           # so expose the search paths through the compiler environment as well.
@@ -56,7 +58,7 @@ spack:
             cflags: -I/opt/homebrew/opt/libomp/include
             cxxflags: -I/opt/homebrew/opt/libomp/include
             ldflags: -L/opt/homebrew/opt/libomp/lib -Wl,-rpath,/opt/homebrew/opt/libomp/lib
-          # _macos_openmp_end
+    # _macos_compilers_end
 
     # Providers
     mpi:
