@@ -46,15 +46,15 @@ struct AuxliliaryEquationProperties {
   /// Reuse available auxiliary precomputed data until explicitly reset.
   bool skip_recomputation = false;
 
-  /// The jacobian of the auxiliary constraint with respect to the auxiliary variable
-  /// is symmetric (uses Cholesky on the CPU and LU on device backends)
-  bool symmetric = false;
+  /// Use Cholesky for symmetric positive-definite auxiliary blocks. Unsupported on GPU backends.
+  bool use_cholesky = false;
 
   /// Absolute entry threshold for the general Jacobian correction.
   double jacobian_drop_tolerance = 0.0;
 };
 
 /// @brief Factoriations of independent dense blocks of a matrix
+/// A block cannot span process boundaries, it must be contained within a rank.
 class BlockInverses {
  public:
   /// @brief the offsets for the starting index of each block and a sentinel one past the end
@@ -64,8 +64,7 @@ class BlockInverses {
   mfem::Array<int> factor_offsets;
   mfem::Vector factor_data;
   mfem::Array<int> pivot_data;
-  bool symmetric = false;
-  bool use_cholesky = false;
+  bool use_cholesky_ = false;
 
  public:
   /// @brief a variant of all the supported factorization types
@@ -78,18 +77,33 @@ class BlockInverses {
   /// of a sparse matrix that has block independent structure
   /// @param offsets the starting index of each block and a sentinel index one past the end
   /// @param mat the matrix to store block inverses of for diagonal blocks following offsets
-  /// @param symm Symmetric positive definite blocks: use Cholesky on the CPU, LU on device backends.
-  BlockInverses(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat, bool symm) : symmetric{symm}
+  /// @param use_cholesky Use Cholesky for symmetric positive-definite blocks; unsupported on GPU backends.
+  BlockInverses(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat, bool use_cholesky)
+      : use_cholesky_{use_cholesky}
   {
     computeFactorization(offsets, mat);
   }
 
-  /// @brief Replace the stored factors, retaining the symmetry setting.
+  /// @brief Replace the stored factors, retaining the factorization choice.
   void computeFactorization(const mfem::Array<int>& offsets, const mfem::HypreParMatrix& mat)
   {
+    SLIC_ERROR_IF(use_cholesky_ && mfem::Device::Allows(mfem::Backend::DEVICE_MASK),
+                  "BlockInverses: Cholesky factorization on the GPU is unsupported.");
+    const hypre_ParCSRMatrix* par_mat = mat;
+    SLIC_ERROR_IF(hypre_CSRMatrixNumNonzeros(hypre_ParCSRMatrixOffd(par_mat)) != 0,
+                  "BlockInverses: blocks must not cross process boundaries.");
+
+    int rank;
+    MPI_Comm_rank(mat.GetComm(), &rank);
+    const int range_index = HYPRE_AssumedPartitionCheck() ? 0 : rank;
+    const auto* row_starts = mat.GetRowStarts();
+    const auto* col_starts = mat.GetColStarts();
+    SLIC_ERROR_IF(row_starts[range_index] != col_starts[range_index] ||
+                      row_starts[range_index + 1] != col_starts[range_index + 1],
+                  "BlockInverses: local global row and column ranges must match.");
     SLIC_ERROR_IF(offsets.Size() == 0 || offsets[0] != 0 || offsets.Last() != mat.Height() ||
-                      mat.Height() != mat.Width() || mat.GetGlobalNumRows() != mat.GetGlobalNumCols(),
-                  "BlockInverses: offsets must partition a square matrix");
+                      mat.GetGlobalNumRows() != mat.GetGlobalNumCols(),
+                  "BlockInverses: offsets must partition a square matrix.");
     // compute the offsets for the factorization data
     block_offsets = offsets;
     factor_offsets.SetSize(offsets.Size());
@@ -97,20 +111,18 @@ class BlockInverses {
     host_factor_offsets[0] = 0;
     for (int b = 0; b + 1 < offsets.Size(); ++b) {
       const int n = offsets[b + 1] - offsets[b];
-      SLIC_ERROR_IF(n <= 0, "BlockInverses: block sizes must be positive");
+      SLIC_ERROR_IF(n <= 0, "BlockInverses: block sizes must be positive.");
+      SLIC_ERROR_IF(std::numeric_limits<int>::max() - host_factor_offsets[b] < n * n,
+                    "BlockInverses: factor offset exceeds value representable by int.");
       host_factor_offsets[b + 1] = host_factor_offsets[b] + n * n;
     }
     factor_data.SetSize(factor_offsets.Last());
 
-    // Use cholesky decomposition for symmetric cpu matrices
-    // There is only an LU gpu kernel
-    use_cholesky = symmetric && !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
-    pivot_data.SetSize(use_cholesky ? 0 : offsets.Last());
+    pivot_data.SetSize(use_cholesky_ ? 0 : offsets.Last());
     const int num_blocks = block_offsets.Size() - 1;
     if (num_blocks == 0) return;
 
-    // NOTE: we assume no off diagonal entries
-    // Checking this is expensive so we trust the user
+    // The caller guarantees that local entries stay within their corresponding dense blocks.
     // Read the CSR arrays directly to avoid GetDiag's host-only SparseMatrix view.
     const auto& column_memory = mat.GetDiagMemoryJ();
     const auto& value_memory = mat.GetDiagMemoryData();
@@ -134,7 +146,7 @@ class BlockInverses {
       }
     });
 
-    if (use_cholesky) {
+    if (use_cholesky_) {
       auto* host_factors = factor_data.HostReadWrite();
       const auto* host_block_offsets = block_offsets.HostRead();
       for (int b = 0; b < num_blocks; ++b) {
@@ -175,7 +187,7 @@ class BlockInverses {
     int block_end = host_block_offsets[block_index + 1];
     int pivot_offset = block_start;
     int n = block_end - block_start;
-    if (use_cholesky) {
+    if (use_cholesky_) {
       return {Factorization{mfem::CholeskyFactors{factor_data.HostReadWrite() + factor_offset}}, n};
     } else {
       return {Factorization{mfem::LUFactors{factor_data.HostReadWrite() + factor_offset,
@@ -207,7 +219,7 @@ class BlockInverses {
     }
     if (nblocks() == 0 || rhs.Size() == 0) return;
 
-    if (use_cholesky) {
+    if (use_cholesky_) {
       auto* values = rhs.HostReadWrite();
       for (int b = 0; b < nblocks(); ++b) {
         const int size = host_offsets[b + 1] - host_offsets[b];
@@ -383,7 +395,7 @@ class ComposableWeakForm : public WeakForm {
       if (use_blocks) {
         // Factor C_p once per element when needed and solve the columns touching it.
         if (!reuse_factors) {
-          precomputed_data.template emplace<composable::BlockInverses>(block_offsets, *dCp_dp, properties.symmetric);
+          precomputed_data.template emplace<composable::BlockInverses>(block_offsets, *dCp_dp, properties.use_cholesky);
         }
         auto& dCp_dp_factors = std::get<composable::BlockInverses>(precomputed_data);
         correction = blockCorrection(aux_field->space(), dCp_dp_factors, *dCp_du, *dJ_dp);

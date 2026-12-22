@@ -35,9 +35,12 @@ namespace {
 /// solving Ax = b
 /// and comparing x to x^*
 ///
-/// @param symmetric whether or not to generate a symmetric matrix
-void checkBlockFactorization(bool symmetric)
+/// @param use_cholesky whether to use Cholesky and generate a symmetric positive-definite matrix
+void checkBlockFactorization(bool use_cholesky)
 {
+  if (use_cholesky && mfem::Device::Allows(mfem::Backend::DEVICE_MASK)) {
+    GTEST_SKIP() << "Cholesky factorization on the GPU is unsupported.";
+  }
   mfem::Array<int> offsets{0, 2, 5, 6};
   mfem::SparseMatrix local_matrix(offsets.Last());
   for (int b = 0; b + 1 < offsets.Size(); ++b) {
@@ -48,14 +51,14 @@ void checkBlockFactorization(bool symmetric)
       if (i + 1 < n) {
         local_matrix.Set(start + i, start + i + 1, 0.5);
         // The nonsymmetric blocks require row pivoting.
-        local_matrix.Set(start + i + 1, start + i, symmetric ? 0.5 : 2.0 * (n + 2.0));
+        local_matrix.Set(start + i + 1, start + i, use_cholesky ? 0.5 : 2.0 * (n + 2.0));
       }
     }
   }
   local_matrix.Finalize();
   HYPRE_BigInt partition[2]{0, offsets.Last()};
   mfem::HypreParMatrix matrix(MPI_COMM_SELF, offsets.Last(), partition, &local_matrix);
-  smith::composable::BlockInverses inverses(offsets, matrix, symmetric);
+  smith::composable::BlockInverses inverses(offsets, matrix, use_cholesky);
 
   for (int pass = 0; pass < 2; ++pass) {
     SCOPED_TRACE(pass);
@@ -95,8 +98,7 @@ void checkBlockFactorization(bool symmetric)
       const int start = offsets[b];
       auto [factorization, n] = inverses.getFactorization(b);
       ASSERT_EQ(n, offsets[b + 1] - start);
-      const bool expect_cholesky = symmetric && !mfem::Device::Allows(mfem::Backend::DEVICE_MASK);
-      EXPECT_EQ(std::holds_alternative<mfem::CholeskyFactors>(factorization), expect_cholesky);
+      EXPECT_EQ(std::holds_alternative<mfem::CholeskyFactors>(factorization), use_cholesky);
 
       // Solve two RHS columns with known solutions using the host factor views.
       mfem::DenseMatrix rhs(n, 2);
@@ -120,7 +122,7 @@ void checkBlockFactorization(bool symmetric)
 
 TEST(BlockInverses, VariableSizeLUBlocks) { checkBlockFactorization(false); }
 
-TEST(BlockInverses, SymmetricBlocks) { checkBlockFactorization(true); }
+TEST(BlockInverses, CholeskyBlocks) { checkBlockFactorization(true); }
 
 TEST(BlockInverses, EmptyRightHandSides)
 {
@@ -420,8 +422,11 @@ void checkAuxiliarySolves(bool matrix_free)
 TEST(ComposableWeakForm, MatrixFreeAuxiliarySolves) { checkAuxiliarySolves(true); }
 TEST(ComposableWeakForm, AssembledAuxiliarySolves) { checkAuxiliarySolves(false); }
 
-void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
+void checkSparseBlockCorrection(bool use_cholesky, bool empty_stencil)
 {
+  if (use_cholesky && mfem::Device::Allows(mfem::Backend::DEVICE_MASK)) {
+    GTEST_SKIP() << "Cholesky factorization on the GPU is unsupported.";
+  }
   int rank, nranks;
   MPI_Comm_rank(MPI_COMM_WORLD, &rank);
   MPI_Comm_size(MPI_COMM_WORLD, &nranks);
@@ -442,9 +447,9 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
   u = 0.0;
   *p = 0.0;
 
-  auto block_entry = [symmetric](int i, int j) {
+  auto block_entry = [use_cholesky](int i, int j) {
     if (i == j) return 4.0 + i;
-    if (i == j + 1) return symmetric ? 0.5 : 12.0;  // force LU pivoting
+    if (i == j + 1) return use_cholesky ? 0.5 : 12.0;  // force LU pivoting
     if (i + 1 == j) return 0.5;
     return 0.0;
   };
@@ -501,7 +506,7 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
   auto solver = std::make_unique<smith::EquationSolver>(nonlinear_options, linear_options, MPI_COMM_WORLD);
   smith::composable::AuxliliaryEquationProperties properties;
   properties.independent_block_diagonal = true;
-  properties.symmetric = symmetric;
+  properties.use_cholesky = use_cholesky;
   properties.skip_recomputation = true;
   smith::ComposableWeakForm<1>::AuxiliarySolves solves{{{p, constraint, std::move(solver), properties}}};
   smith::ComposableWeakForm<1> form("sparse_blocks", primary, std::move(solves));
@@ -536,7 +541,7 @@ void checkSparseBlockCorrection(bool symmetric, bool empty_stencil)
 }
 
 TEST(ComposableWeakForm, SparseLUBlockCorrection) { checkSparseBlockCorrection(false, false); }
-TEST(ComposableWeakForm, SparseSymmetricBlockCorrection) { checkSparseBlockCorrection(true, false); }
+TEST(ComposableWeakForm, SparseCholeskyBlockCorrection) { checkSparseBlockCorrection(true, false); }
 TEST(ComposableWeakForm, EmptyBlockCorrection) { checkSparseBlockCorrection(false, true); }
 
 }  // namespace
