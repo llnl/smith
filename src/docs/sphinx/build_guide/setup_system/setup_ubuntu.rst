@@ -62,25 +62,27 @@ Spack builds.
     ./scripts/uberenv/uberenv.py --prefix=<path/outside/repository> --setup-and-env-only
 
 This command will create a Spack environment file, ``spack.yaml``, where you ran the above command.
-If you want to use Clang as your compiler, alter the following section in that file by changing
-``null`` in the ``f77`` and ``fc`` lines to ``/usr/bin/gfortran``:
+If you want to use Clang as your compiler, update that file to use a Spack
+toolchain instead of adding or editing a legacy ``compiler`` entry. For Ubuntu
+24, the key pieces are a ``toolchains`` entry that maps C and C++ to LLVM,
+Fortran to GCC, and MPI to the MPI provider:
 
-.. code-block:: yaml
+.. literalinclude:: ../../../../../scripts/spack/configs/docker/ubuntu24/spack.yaml
+   :language: yaml
+   :start-after: _ubuntu_toolchain_start
+   :end-before: _ubuntu_toolchain_end
 
-    - compiler:
-        spec: clang@=19.1.1
-        paths:
-            cc: /usr/bin/clang
-            cxx: /usr/bin/clang++
-            f77: null # Change null to /usr/bin/gfortran
-            fc: null # and this one too
-        flags: {}
-        operating_system: ubuntu24.04
-        target: x86_64
-        modules: []
-        environment: {}
-        extra_rpaths: []
+The compiler packages are listed as externals under ``packages`` with
+``extra_attributes: compilers`` paths:
 
+.. literalinclude:: ../../../../../scripts/spack/configs/docker/ubuntu24/spack.yaml
+   :language: yaml
+   :start-after: _ubuntu_compilers_start
+   :end-before: _ubuntu_compilers_end
+
+When building with this environment, include the toolchain in the Spack spec,
+for example ``%clang_19``. Update the versions and paths if your distribution
+packages install a different Clang or GCC version.
 
 To speed up the build, you can add packages that exist on your system to the same Spack environment file. For example,
 we installed lua in the above ``apt`` commands. To do so, add the following lines under the ``packages:`` section of the yaml:
