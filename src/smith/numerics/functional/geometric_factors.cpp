@@ -27,7 +27,6 @@ template <int Q, mfem::Geometry::Type geom, typename function_space>
 void compute_geometric_factors(mfem::Vector& positions_q, mfem::Vector& jacobians_q, const mfem::Vector& positions_e,
                                const std::vector<int>& elements)
 {
-  static constexpr TensorProductQuadratureRule<Q> rule{};
 
   constexpr int spatial_dim = function_space::components;
   constexpr int geometry_dim = dimension_of(geom);
@@ -37,14 +36,18 @@ void compute_geometric_factors(mfem::Vector& positions_q, mfem::Vector& jacobian
   using position_type = tensor<double, spatial_dim, qpts_per_elem>;
   using jacobian_type = tensor<double, geometry_dim, spatial_dim, qpts_per_elem>;
 
-  auto X_q = reinterpret_cast<position_type*>(positions_q.ReadWrite());
-  auto J_q = reinterpret_cast<jacobian_type*>(jacobians_q.ReadWrite());
+  auto X_q = reinterpret_cast<position_type*>(positions_q.Write());
+  auto J_q = reinterpret_cast<jacobian_type*>(jacobians_q.Write());
   auto X = reinterpret_cast<const typename element_type::dof_type*>(positions_e.Read());
 
   std::size_t num_elements = elements.size();
 
   // for each element in the domain
-  for (uint32_t e = 0; e < num_elements; e++) {
+  mfem::forall(static_cast<int>(num_elements), [=] MFEM_HOST_DEVICE(int e) {
+
+    // must be inside the lambda for the static storage to be visible to device
+    static constexpr TensorProductQuadratureRule<Q> rule{};
+
     // load the positions for the nodes in this element
     auto X_e = X[e];
 
@@ -66,7 +69,7 @@ void compute_geometric_factors(mfem::Vector& positions_q, mfem::Vector& jacobian
         }
       }
     }
-  }
+  });
 }
 
 GeometricFactors::GeometricFactors(const Domain& domain, int q, mfem::Geometry::Type geom)

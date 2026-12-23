@@ -88,7 +88,7 @@ int main(int argc, char* argv[])
   }
 #endif
 
-  SLIC_INFO_ROOT(use_dfem ? "Solid mechanics backend: DFEM" : "Solid mechanics backend: Functional");
+  SLIC_INFO_ROOT("Solid mechanics backend: " << (use_dfem ? "DFEM" : "Functional"));
 
   axom::sidre::DataStore datastore;
   smith::StateManager::initialize(datastore, "composable_solid_mechanics");
@@ -218,26 +218,33 @@ int main(int argc, char* argv[])
                                          smith::TimeInfo(physics->time(), dt, static_cast<size_t>(physics->cycle())));
   }
 
-  SLIC_INFO_ROOT(std::format("reaction norm: {}", physics->getReactionStates().front().get()->Norml2()));
+  // Evaluate graph states and compute distributed diagnostics on every rank before logging.
+  auto report_norm = [](const char* name, const smith::FiniteElementDual& field) {
+    const double norm = mfem::ParNormlp(field, 2.0, field.comm());
+    SLIC_INFO_ROOT(std::format("{} norm: {}", name, norm));
+  };
+  report_norm("reaction", *physics->getReactionStates().front().get());
   gretl::set_as_objective(qoi_state);
-  SLIC_INFO_ROOT(std::format("QoI value: {}", qoi_state.get()));
+  const double qoi_value = qoi_state.get();
+  SLIC_INFO_ROOT(std::format("QoI value: {}", qoi_value));
   qoi_state.data_store().back_prop();
   auto shape_displacement = physics->getShapeDispFieldState();
   auto initial_displacement_state = physics->getInitialFieldState("displacement");
   auto initial_velocity_state = physics->getInitialFieldState("velocity");
   auto youngs_modulus_state = physics->getFieldParam("param_youngs_modulus");
-  SLIC_INFO_ROOT(std::format("dQoI/d(shape) norm: {}", shape_displacement.get_dual()->Norml2()));
-  SLIC_INFO_ROOT(std::format("dQoI/d(youngs_modulus) norm: {}", youngs_modulus_state.get_dual()->Norml2()));
-  SLIC_INFO_ROOT(std::format("dQoI/d(initial displacement) norm: {}", initial_displacement_state.get_dual()->Norml2()));
-  SLIC_INFO_ROOT(std::format("dQoI/d(initial velocity) norm: {}", initial_velocity_state.get_dual()->Norml2()));
-  SLIC_INFO_ROOT(
-      std::format("shape FD rate: {}", smith::checkGradWrt(qoi_state, shape_displacement, 1.0e-2, 4, false)));
-  SLIC_INFO_ROOT(std::format("youngs_modulus FD rate: {}",
-                             smith::checkGradWrt(qoi_state, youngs_modulus_state, 5.0e-2, 4, false)));
-  SLIC_INFO_ROOT(std::format("initial displacement FD rate: {}",
-                             smith::checkGradWrt(qoi_state, initial_displacement_state, 5.0e-3, 4, false)));
-  SLIC_INFO_ROOT(std::format("initial velocity FD rate: {}",
-                             smith::checkGradWrt(qoi_state, initial_velocity_state, 5.0e-3, 4, false)));
+  report_norm("dQoI/d(shape)", *shape_displacement.get_dual());
+  report_norm("dQoI/d(youngs_modulus)", *youngs_modulus_state.get_dual());
+  report_norm("dQoI/d(initial displacement)", *initial_displacement_state.get_dual());
+  report_norm("dQoI/d(initial velocity)", *initial_velocity_state.get_dual());
+
+  auto report_fd_rate = [&qoi_state](const char* name, smith::FieldState& input, double eps) {
+    const double rate = smith::checkGradWrt(qoi_state, input, eps, 4, false);
+    SLIC_INFO_ROOT(std::format("{} FD rate: {}", name, rate));
+  };
+  report_fd_rate("shape", shape_displacement, 1.0e-2);
+  report_fd_rate("youngs_modulus", youngs_modulus_state, 5.0e-2);
+  report_fd_rate("initial displacement", initial_displacement_state, 5.0e-3);
+  report_fd_rate("initial velocity", initial_velocity_state, 5.0e-3);
   // _run_end
 
   // _output_start

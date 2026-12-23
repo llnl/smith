@@ -110,8 +110,14 @@ void BoundaryCondition::setDofs(mfem::Vector& vector, const double time) const
     }
   }
 
+  // Ensure memory is available on the host
+  const mfem::Vector& state_vec = state;
+  state_vec.HostRead();
+  vector.HostReadWrite();
+  true_dofs_.HostRead();
+
   for (int i : true_dofs_) {
-    vector(i) = state(i);
+    vector(i) = state_vec(i);
   }
 }
 

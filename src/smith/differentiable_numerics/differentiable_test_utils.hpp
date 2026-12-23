@@ -35,10 +35,7 @@ inline auto checkGradients(const gretl::State<double>& objectiveState, FieldStat
 
   double objectivePlus = objectiveState.get();
 
-  double directionDeriv = 0.0;
-  for (int i = 0; i < sz; ++i) {
-    directionDeriv += pert[i] * inputDual[i];
-  }
+  double directionDeriv = smith::innerProduct(pert, inputDual);
 
   *inputState.get() = inputSave;
 
