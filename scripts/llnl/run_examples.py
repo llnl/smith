@@ -59,7 +59,7 @@ def main():
         return 1
 
     # Args
-    cmake_options = args["extra_cmake_options"] + " -DENABLE_BENCHMARKS=OFF -DENABLE_DOCS=OFF -DCMAKE_BUILD_TYPE=Release"
+    cmake_options = args["extra_cmake_options"] + " -DENABLE_BENCHMARKS=OFF -DENABLE_DOCS=OFF"
     host_config = args["host_config"]
     timestamp = args["timestamp"]
 
