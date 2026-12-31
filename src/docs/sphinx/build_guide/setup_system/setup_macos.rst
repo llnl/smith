@@ -10,7 +10,7 @@ Setup macOS TPL Build
 =====================
 
 .. note::
-   View an example host-config for MacOS in ``host-configs/other/firion-macos_sonoma_aarch64-<compiler>.cmake``.
+   View an example host-config for MacOS in ``host-configs/other/firion-macos_tahoe_aarch64-llvm@19.1.7.cmake``.
 
 Homebrew is recommended to install base dependencies. Relying on pure Spack historically leads to more failed builds.
 
@@ -18,7 +18,7 @@ To start, install the following packages using Homebrew.
 
 .. code-block:: bash
 
-   $ brew install autoconf automake bzip2 clingo cmake diffutils fmt gcc gettext gnu-sed graphviz hwloc lapack libomp libx11 llvm@19 m4 make ninja open-mpi openblas pkg-config readline zlib
+   $ brew install autoconf automake bzip2 clingo cmake diffutils fmt gcc@16 gettext gnu-sed graphviz hwloc lapack libomp libx11 llvm@19 m4 make ninja open-mpi openblas pkg-config readline zlib
 
 If you plan to install the developer tools, you should also run:
 
@@ -34,7 +34,8 @@ Some packages are not linked into this prefix to prevent conflicts with MacOS-pr
 These will only be accessible via the prefix ``/opt/homebrew/opt/[package-name]``.
 Homebrew will warn about such packages after installing them.
 
-In order for the correct compilers to be used for the installation, you should also add the bin directory for LLVM clang to your path in your ``.bash_profile``, ``.bashrc``, or ``.zshrc``, etc.
+The Spack environment described below selects compilers through Spack toolchains.
+It is still useful to add the bin directory for LLVM clang to your path in your ``.bash_profile``, ``.bashrc``, or ``.zshrc``, etc.
 This is also useful for a few additional packages:
 
 .. code-block:: bash
@@ -48,20 +49,39 @@ This is also useful for a few additional packages:
     system architecture, and the versions of packages installed on your machine. The versions for all installed packages
     can be listed via the command ``brew list --versions``.
 
-Homebrew installs LLVM's OpenMP runtime in the separate ``libomp`` package.
-The provided Apple Silicon Spack configuration adds its header and library paths
-to the external LLVM compiler:
+Compiler Toolchain
+------------------
+
+The macOS Spack configuration uses Spack ``toolchains``. The provided Apple
+Silicon configuration defines a ``clang_19`` toolchain that uses Homebrew LLVM
+for C and C++, Homebrew GCC for Fortran, and Homebrew Open MPI:
 
 .. literalinclude:: ../../../../../scripts/spack/configs/macos_tahoe_aarch64/spack.yaml
    :language: yaml
-   :start-after: _macos_openmp_start
-   :end-before: _macos_openmp_end
+   :start-after: _macos_toolchain_start
+   :end-before: _macos_toolchain_end
 
-These paths are needed during CMake's verbose OpenMP detection and PETSc's
-configuration, including probes that bypass Spack's normal compiler flag
-injection. The compiler's ``cflags``, ``cxxflags``, and ``ldflags`` entries also
-include these paths and a runtime library search path so generated CMake
-host-configs work outside the Spack build environment.
+The compiler packages are listed as Homebrew externals under ``packages``:
+
+.. literalinclude:: ../../../../../scripts/spack/configs/macos_tahoe_aarch64/spack.yaml
+   :language: yaml
+   :start-after: _macos_compilers_start
+   :end-before: _macos_compilers_end
+
+When creating your own macOS environment file, update the versions and prefixes
+to match your Homebrew installation. The prefixes can be queried with commands
+such as ``brew --prefix llvm@19``, ``brew --prefix gcc@16``, and
+``brew --prefix open-mpi``. Use ``%clang_19`` in the Spack spec to select this
+toolchain, for example ``--spec="^openmpi@5 %clang_19"``.
+
+Homebrew installs LLVM's OpenMP runtime in the separate ``libomp`` package.
+The provided Apple Silicon Spack configuration adds its header and library
+paths to the external LLVM compiler in the section shown above. These paths are
+needed during CMake's verbose OpenMP detection and PETSc's configuration,
+including probes that bypass Spack's normal compiler flag injection. The
+compiler's ``cflags``, ``cxxflags``, and ``ldflags`` entries also include these
+paths and a runtime library search path so generated CMake host-configs work
+outside the Spack build environment.
 
 For Intel Macs or a custom Homebrew prefix, update all ``libomp`` paths in your
 Spack configuration using the directory printed by ``brew --prefix libomp``.
@@ -127,25 +147,20 @@ Spack builds.
     ./scripts/uberenv/uberenv.py --prefix=<path/outside/repository> --setup-and-env-only
 
 This command will create a Spack environment file, ``spack.yaml``, where you ran the above command.
-If you want to use Clang as your compiler, alter the following section in that file by changing
-``null`` in the ``f77`` and ``fc`` lines to ``/usr/bin/gfortran``:
+On macOS, update that file to use the toolchain pattern described above instead
+of adding or editing a legacy ``compilers`` section. The key pieces are:
 
-.. code-block:: yaml
+* a ``toolchains`` entry, such as ``clang_19``, that maps C and C++ to
+  ``llvm@19``, Fortran to ``gcc@16``, and MPI to the matching Homebrew MPI
+  external;
+* ``packages`` entries for the external ``llvm`` and ``gcc`` packages with
+  ``extra_attributes: compilers`` paths pointing at Homebrew;
+* the OpenMP include and library paths on the external ``llvm`` package, as
+  shown above.
 
-    - compiler:
-        spec: clang@=19.1.1
-        paths:
-            cc: /usr/bin/clang
-            cxx: /usr/bin/clang++
-            f77: null # Change null to /usr/bin/gfortran
-            fc: null # and this one too
-        flags: {}
-        operating_system: ubuntu24.04
-        target: x86_64
-        modules: []
-        environment: {}
-        extra_rpaths: []
-
+When building with this environment, include the toolchain in the Spack spec,
+for example ``%clang_19``. If Spack does not select the Homebrew MPI external
+automatically, also constrain MPI with ``^openmpi@5``.
 
 To speed up the build, you can add packages that exist on your system to the same Spack environment file. For example,
 you can install lua via homebrew with this command, ``brew install lua``. Then you can add it as a Spack external
