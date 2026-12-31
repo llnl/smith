@@ -13,7 +13,7 @@ spack:
       when: '%cxx'
     - spec: '%fortran=gcc@13.3.0'
       when: '%fortran'
-    - spec: '%mpich'
+    - spec: '%mpi=mpich'
       when: '%mpi'
   # _ubuntu_toolchain_end
     gcc_14:
@@ -23,7 +23,7 @@ spack:
       when: '%cxx'
     - spec: '%fortran=gcc@14.2.0'
       when: '%fortran'
-    - spec: '%mpich'
+    - spec: '%mpi=mpich'
       when: '%mpi'
     gcc_13:
     - spec: '%c=gcc@13.3.0'
@@ -32,7 +32,7 @@ spack:
       when: '%cxx'
     - spec: '%fortran=gcc@13.3.0'
       when: '%fortran'
-    - spec: '%mpich'
+    - spec: '%mpi=mpich'
       when: '%mpi'
   packages:
     all:

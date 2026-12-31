@@ -13,7 +13,7 @@ spack:
       when: '%cxx'
     - spec: '%fortran=gcc@16'
       when: '%fortran'
-    - spec: '%openmpi@5.0.10.clang_19'
+    - spec: '%mpi=openmpi@5.0.10.clang_19'
       when: '%mpi'
   # _macos_toolchain_end
 
